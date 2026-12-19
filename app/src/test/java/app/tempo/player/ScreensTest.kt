@@ -1053,9 +1053,20 @@ class ScreensTest {
         val junk = java.io.File(app.cacheDir, "leftover.tmp")
         fun fill(bytes: Int) = junk.writeBytes(ByteArray(bytes))
 
-        // Off unless chosen.
+        // Out of the box: every 3 days, counted from the first time the app looks.
+        assertEquals(3, repo.cacheClearDays)
         fill(3_000_000)
-        assertFalse(tempo.tidyCache())
+        val first = System.currentTimeMillis()
+        assertFalse(tempo.tidyCache(first))
+        assertFalse(tempo.tidyCache(first + 2 * day))
+        assertTrue(junk.exists())
+        assertTrue(tempo.tidyCache(first + 4 * day))
+        assertFalse(junk.exists())
+
+        // Never: nothing is cleared however long it has been.
+        repo.cacheClearDays = 0
+        fill(3_000_000)
+        assertFalse(tempo.tidyCache(first + 400 * day))
         assertTrue(junk.exists())
 
         // By size: nothing happens under the limit, everything goes over it.
@@ -1131,7 +1142,7 @@ class ScreensTest {
         fun value(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.findViewById<TextView>(R.id.value).text.toString()
         fun open(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.performClick()
 
-        assertEquals("12 hours", value("Refresh lists older than"))
+        assertEquals("6 hours", value("Refresh lists older than"))
         open("Refresh lists older than")
         dialogOption(3).performClick()                                  // 3 days
         assertEquals(72, app.repo.refreshHours)

@@ -71,6 +71,9 @@ class App : Application(), ImageLoaderFactory {
         val days = repo.cacheClearDays
         val limit = repo.cacheLimitMb
         if (days <= 0 && limit <= 0) return false
+        // Nothing has been cleared yet: the days are counted from now, not from the dawn of time,
+        // so the first look after installing or updating does not empty the cache at once.
+        if (repo.cacheClearedAt == 0L) repo.cacheClearedAt = now
         val due = days > 0 && now - repo.cacheClearedAt >= days * DAY_MS
         if (!due && !(limit > 0 && cacheSize() > limit * 1_000_000L)) return false
         clearCache(automatic = true)

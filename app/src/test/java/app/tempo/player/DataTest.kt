@@ -687,10 +687,17 @@ class DataTest {
         val hour = 60 * 60 * 1000L
         prefs.edit().putLong("synced_${a.id}_${Kind.LIVE}", System.currentTimeMillis() - 7 * hour)
             .putLong("synced_${a.id}_${Kind.MOVIE}", System.currentTimeMillis() - 30 * hour).commit()
-        assertEquals(12, r.refreshHours)
-        assertEquals(listOf(Kind.MOVIE), r.staleKinds())
-        r.refreshHours = 6
+        assertEquals(6, r.refreshHours)                    // every 6 hours until the user chooses
         assertEquals(listOf(Kind.LIVE, Kind.MOVIE), r.staleKinds())
+        r.refreshHours = 12
+        assertEquals(listOf(Kind.MOVIE), r.staleKinds())
+        assertEquals("ts", r.liveFormat)                   // MPEG-TS
+        assertFalse(r.time24)                              // 12-hour clock
+        assertEquals("9:05 PM", r.clock().format(java.util.Date(2026 - 1900, 0, 1, 21, 5)).uppercase())
+        assertEquals(3, r.cacheClearDays)                  // cache cleared every 3 days
+        r.time24 = true; r.cacheClearDays = 0
+        assertEquals("21:05", r.clock().format(java.util.Date(2026 - 1900, 0, 1, 21, 5)))
+        assertEquals(0, r.cacheClearDays)                  // "Never" is a choice that sticks
         r.refreshHours = 72
         assertTrue(r.staleKinds().isEmpty())
     }

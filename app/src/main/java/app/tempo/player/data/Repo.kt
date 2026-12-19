@@ -217,7 +217,7 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
     }
 
     var time24: Boolean
-        get() = prefs.getBoolean("time24", true)
+        get() = prefs.getBoolean("time24", false)      // 12-hour until the user chooses otherwise
         set(value) = prefs.edit().putBoolean("time24", value).apply()
 
     /** Hours added to every guide time, for panels whose guide is off by a time zone. */
@@ -228,9 +228,9 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
             synchronized(epgCache) { epgCache.clear() }
         }
 
-    /** Days between automatic clear-outs of the cache; 0 for never. */
+    /** Days between automatic clear-outs of the cache; 0 for never. Every three days until the user chooses. */
     var cacheClearDays: Int
-        get() = prefs.getInt("cache_clear_days", 0)
+        get() = prefs.getInt("cache_clear_days", DEFAULT_CACHE_DAYS)
         set(value) {
             // The count starts when the option is switched on, not from a clear-out long ago.
             prefs.edit().putInt("cache_clear_days", value).putLong("cache_cleared_at", System.currentTimeMillis()).apply()
@@ -251,7 +251,7 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
 
     /** How old a list may get before it is fetched again when the app opens. */
     var refreshHours: Int
-        get() = prefs.getInt("refresh_hours", 12).coerceAtLeast(1)
+        get() = prefs.getInt("refresh_hours", DEFAULT_REFRESH_HOURS).coerceAtLeast(1)
         set(value) = prefs.edit().putInt("refresh_hours", value).apply()
 
     /** The player name sent to the provider. Blank puts the standard one back. */
@@ -507,6 +507,8 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
 
     companion object {
         val ALL = listOf(Kind.LIVE, Kind.MOVIE, Kind.SERIES)
+        const val DEFAULT_REFRESH_HOURS = 6
+        const val DEFAULT_CACHE_DAYS = 3
         const val BUFFER_SMALL = 0
         const val BUFFER_NORMAL = 1
         const val BUFFER_LARGE = 2

@@ -1,0 +1,10 @@
+{
+  "versionCode": 5,
+  "versionName": "1.4",
+  "url": "https://github.com/Panagiotis1226/Tempo/releases/download/v1.4/TempoPlayer.apk",
+  "sha256": "596c92b9d4197612b1b7c0a26e7c1b3c33d7cdb81f121d6de4a0f02b0a0e2b52",
+  "notes": [
+    "The app now checks for new versions and can update itself",
+    "Check for updates added to Settings"
+  ]
+}

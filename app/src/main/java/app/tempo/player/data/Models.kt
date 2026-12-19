@@ -1,0 +1,87 @@
+package app.tempo.player.data
+
+object Kind {
+    const val LIVE = 0
+    const val MOVIE = 1
+    const val SERIES = 2
+}
+
+data class Account(
+    val baseUrl: String,      // where player_api.php lives, always ends with "/"
+    val username: String,
+    val password: String,
+    val origin: String,       // scheme://host:port that serves streams, from server_info
+    val status: String,
+    val expDate: Long,        // unix seconds, 0 = never expires
+    val maxConnections: Int,
+    val id: Int = 0,          // local profile number; picks the catalogue file
+) {
+    /** What the user sees in the list of profiles. */
+    val label: String get() = username + "  @  " + baseUrl.substringAfter("://").trimEnd('/')
+}
+
+data class Category(val id: String, val name: String, val count: Int)
+
+/** One row of the catalogue: a channel, a movie or a series. Kept small on purpose. */
+data class Item(
+    val kind: Int,
+    val id: Int,
+    val num: Int,
+    val name: String,
+    val icon: String,
+    val ext: String,
+    val rating: String,
+    var fav: Boolean,
+    val archive: Int = 0,     // days of catch-up the channel keeps, 0 = none
+)
+
+data class Epg(
+    val title: String,
+    val description: String,
+    val start: Long,                  // unix seconds
+    val end: Long,
+    val startRaw: String = "",        // start as the panel wrote it, in the panel's own time zone
+    val archived: Boolean = false,    // the panel can replay it
+)
+
+data class MovieDetail(
+    val plot: String = "",
+    val genre: String = "",
+    val cast: String = "",
+    val director: String = "",
+    val duration: String = "",
+    val releaseDate: String = "",
+    val rating: String = "",
+    val image: String = "",
+)
+
+data class Episode(
+    val id: String,
+    val title: String,
+    val season: Int,
+    val num: Int,
+    val ext: String,
+    val plot: String,
+    val image: String,
+    val duration: String,
+)
+
+data class SeriesDetail(
+    val plot: String,
+    val genre: String,
+    val cast: String,
+    val cover: String,
+    val seasons: Map<Int, List<Episode>>,   // sorted by season number
+)
+
+/** Something the player can play. */
+data class PlayEntry(
+    val key: String,          // resume-position key, e.g. "m501" or "e9001"
+    val title: String,
+    val subtitle: String,
+    val url: String,
+    val icon: String,
+    val live: Boolean,
+    val streamId: Int,
+    val number: Int = 0,
+)

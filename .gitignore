@@ -1,0 +1,32 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Kotlin
+.kotlin/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing: the release key and its passwords must never be committed.
+*.jks
+*.keystore
+keystore.properties
+
+# Built packages. Releases are published on GitHub Releases, not in the tree.
+*.apk
+*.aab
+*.ap_
+*.dex
+output-metadata.json
+
+# Logs and OS clutter
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/backdrop" android:layout_width="match_parent" android:layout_height="match_parent" android:alpha="0.3" android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+    <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/scrim_side" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:orientation="horizontal" android:paddingStart="48dp"
+        android:paddingEnd="48dp" android:paddingTop="44dp" android:paddingBottom="40dp">
+        <ImageView android:id="@+id/poster" android:layout_width="232dp" android:layout_height="348dp"
+            android:background="@drawable/placeholder" android:elevation="10dp" android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="36dp"
+            android:layout_weight="1" android:clipChildren="false" android:orientation="vertical">
+            <TextView style="@style/Overline" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Movie" />
+            <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:ellipsize="end"
+                android:fontFamily="sans-serif-medium" android:maxLines="2" android:textColor="@color/text"
+                android:textSize="30sp" />
+            <TextView android:id="@+id/meta" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:textColor="@color/text_dim"
+                android:textSize="14sp" />
+            <TextView android:id="@+id/plot" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="16dp" android:ellipsize="end" android:maxLines="7"
+                android:lineSpacingExtra="4dp" android:maxWidth="560dp" android:textColor="#FFD6D8DE" android:textSize="15sp" />
+            <LinearLayout android:id="@+id/resumeBox" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp" android:gravity="center_vertical"
+                android:orientation="horizontal" android:visibility="gone">
+                <ProgressBar android:id="@+id/progress" style="@android:style/Widget.ProgressBar.Horizontal"
+                    android:layout_width="180dp" android:layout_height="3dp" android:progressDrawable="@drawable/progress" />
+                <TextView android:id="@+id/resumeInfo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="12dp"
+                    android:textColor="@color/text_dim" android:textSize="12sp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:orientation="horizontal">
+                <TextView android:id="@+id/play" style="@style/Button.Primary" android:drawableStart="@drawable/ic_play"
+                    android:paddingStart="14dp" android:text="@string/play" />
+                <TextView android:id="@+id/restart" style="@style/Button" android:layout_marginStart="10dp"
+                    android:drawableStart="@drawable/ic_replay" android:paddingStart="14dp"
+                    android:text="@string/start_over" android:visibility="gone" />
+                <TextView android:id="@+id/fav" style="@style/Button" android:layout_marginStart="10dp"
+                    android:drawableStart="@drawable/ic_star" android:paddingStart="14dp" android:text="@string/add_fav" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

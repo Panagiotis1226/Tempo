@@ -1,0 +1,354 @@
+package app.tempo.player
+
+import androidx.test.core.app.ApplicationProvider
+import app.tempo.player.data.Db
+import app.tempo.player.data.Kind
+import app.tempo.player.data.Repo
+import app.tempo.player.data.SyncState
+import app.tempo.player.data.XtreamApi
+import app.tempo.player.data.XtreamException
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class DataTest {
+    private val http = OkHttpClient()
+    private val api = XtreamApi(http)
+    private var panel: FakePanel? = null
+
+    private fun panel(channels: Int = 50, quirks: Boolean = false) = FakePanel(channels, quirks).also { panel = it }
+    private fun repo(db: Db = Db(ApplicationProvider.getApplicationContext(), null)) =
+        Repo(ApplicationProvider.getApplicationContext(), http, db)
+
+    @After
+    fun tearDown() {
+        panel?.server?.shutdown()
+    }
+
+    @Test
+    fun login_reads_account_and_stream_origin() {
+        val p = panel()
+        val a = api.login(p.url, "demo", "demo")
+        assertEquals("http://127.0.0.1:${p.server.port}/", a.baseUrl)
+        assertEquals("http://127.0.0.1:${p.server.port}", a.origin)
+        assertEquals(1893456000L, a.expDate)
+        assertEquals(2, a.maxConnections)
+        assertEquals("/player_api.php?username=demo&password=demo", p.paths.first())
+    }
+
+    @Test
+    fun login_rejects_bad_password_and_non_panels() {
+        val p = panel()
+        try {
+            api.login(p.url, "demo", "nope"); fail()
+        } catch (e: XtreamException) {
+            assertTrue(e.badCredentials)
+        }
+        try {
+            api.login(p.url + "/somewhere", "demo", "demo"); fail()
+        } catch (e: XtreamException) {
+            assertFalse(e.badCredentials)
+        }
+        try {
+            api.login("127.0.0.1:1", "demo", "demo"); fail()
+        } catch (e: XtreamException) {
+            assertTrue(e.message!!.startsWith("Cannot reach"))
+        }
+    }
+
+    @Test
+    fun login_follows_a_redirect_and_keeps_the_new_address() {
+        val p = panel()
+        val a = api.login(p.url + "/old", "demo", "demo")
+        assertEquals("http://127.0.0.1:${p.server.port}/", a.baseUrl)
+    }
+
+    @Test
+    fun url_helpers() {
+        assertEquals("http://example.com:8080/", XtreamApi.normalizeBaseUrl("Example.com:8080"))
+        assertEquals("https://h/panel/", XtreamApi.normalizeBaseUrl("https://h/panel"))
+        assertEquals("http://h/", XtreamApi.normalizeBaseUrl("http://h/player_api.php?username=a&password=b"))
+        assertNull(XtreamApi.normalizeBaseUrl("   "))
+        val p = panel()
+        val a = api.login(p.url, "demo", "demo")
+        assertEquals("${a.origin}/live/demo/demo/7.ts", XtreamApi.liveUrl(a, 7, "ts"))
+        assertEquals("${a.origin}/live/demo/demo/7.m3u8", XtreamApi.liveUrl(a, 7, "m3u8"))
+        assertEquals("${a.origin}/movie/demo/demo/501.mkv", XtreamApi.movieUrl(a, 501, "mkv"))
+        assertEquals("${a.origin}/series/demo/demo/9001.mp4", XtreamApi.episodeUrl(a, "9001", ""))
+        assertEquals("Hello", XtreamApi.decodeText("SGVsbG8="))
+        assertEquals("Plain title!", XtreamApi.decodeText("Plain title!"))
+    }
+
+    @Test
+    fun details_and_epg() {
+        val p = panel()
+        val a = api.login(p.url, "demo", "demo")
+        val epg = api.shortEpg(a, 1001)
+        assertEquals(listOf("Evening News", "Weather"), epg.map { it.title })
+        assertTrue(epg[0].start < epg[0].end)
+        assertEquals("Movie plot.", api.movieDetail(a, 501).plot)
+        val s = api.seriesDetail(a, 900)
+        assertEquals(listOf(1, 2), s.seasons.keys.toList())
+        assertEquals(listOf("9001", "9002"), s.seasons[1]!!.map { it.id })   // sorted by episode number
+    }
+
+    @Test
+    fun series_detail_accepts_array_of_arrays() {
+        val p = panel(quirks = true)
+        val a = api.login(p.url, "demo", "demo")
+        val s = api.seriesDetail(a, 900)
+        assertEquals(2, s.seasons[1]!!.size)
+        assertEquals(1, s.seasons[2]!!.size)
+    }
+
+    @Test
+    fun sync_imports_everything_and_queries_work() = runBlocking {
+        val p = panel(channels = 50)
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        r.sync()
+        assertEquals(SyncState.Idle, r.sync.value)
+        assertEquals(50, r.db.count(Kind.LIVE))
+        assertEquals(1, r.db.count(Kind.MOVIE))
+        assertEquals(1, r.db.count(Kind.SERIES))
+        // the empty category is hidden
+        assertEquals(listOf("News" to 25, "Sports" to 25), r.db.categories(Kind.LIVE).map { it.name to it.count })
+        assertEquals(25, r.db.items(Kind.LIVE, "2", false, null).size)
+        assertEquals("Channel 1 SD", r.db.items(Kind.LIVE, null, false, null, 10, 0).first().name)
+        assertEquals(10, r.db.items(Kind.LIVE, null, false, null, 10, 0).size)
+        assertEquals(40, r.db.items(Kind.LIVE, null, false, null, -1, 10).size)
+        assertEquals(listOf("Channel 5 SD", "Channel 50 HD"), r.db.items(Kind.LIVE, null, false, "nel 5").map { it.name })
+        assertEquals(0, r.db.items(Kind.LIVE, null, false, "100%").size)
+        assertEquals("mkv", r.db.item(Kind.MOVIE, 501)!!.ext)
+        assertFalse(r.needsSync())
+    }
+
+    @Test
+    fun favourites_and_resume_survive_a_refresh() = runBlocking {
+        val p = panel()
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        r.sync()
+        r.db.setFav(Kind.LIVE, 1003, true)
+        r.db.saveProgress("m501", 60_000, 5_400_000)
+        r.sync()
+        assertEquals(listOf(1003), r.db.items(Kind.LIVE, null, true, null).map { it.id })
+        assertTrue(r.db.item(Kind.LIVE, 1003)!!.fav)
+        assertEquals(1, r.db.favCount(Kind.LIVE))
+        assertEquals(60_000L to 5_400_000L, r.db.progress("m501"))
+        r.db.setFav(Kind.LIVE, 1003, false)
+        assertEquals(0, r.db.favCount(Kind.LIVE))
+        assertEquals(50, r.db.count(Kind.LIVE))   // a refresh replaces, it does not duplicate
+    }
+
+    @Test
+    fun sync_handles_object_shaped_lists_and_string_ids() = runBlocking {
+        val p = panel(channels = 30, quirks = true)
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        r.sync()
+        assertEquals(30, r.db.count(Kind.LIVE))
+        assertNotNull(r.db.item(Kind.LIVE, 1030))
+    }
+
+    @Test
+    fun sync_copes_with_a_large_list() = runBlocking {
+        val p = panel(channels = 60_000)
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        val t0 = System.nanoTime()
+        r.sync()
+        val syncMs = (System.nanoTime() - t0) / 1_000_000
+        assertEquals(60_000, r.db.count(Kind.LIVE))
+        val t1 = System.nanoTime()
+        val first = r.db.items(Kind.LIVE, null, false, null, 200, 0)
+        val firstMs = (System.nanoTime() - t1) / 1_000_000
+        val t2 = System.nanoTime()
+        val hits = r.db.items(Kind.LIVE, null, false, "Channel 59999")
+        val searchMs = (System.nanoTime() - t2) / 1_000_000
+        assertEquals(200, first.size)
+        assertEquals(1, hits.size)
+        println("PERF 60k channels: sync ${syncMs} ms, first page ${firstMs} ms, search ${searchMs} ms")
+    }
+
+    @Test
+    fun epg_is_cached() = runBlocking {
+        val p = panel()
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        assertEquals(2, r.epg(1001).size)
+        assertEquals(2, r.epg(1001).size)
+        assertEquals(1, p.paths.count { it.contains("get_short_epg") })
+    }
+
+    @Test
+    fun one_section_can_be_refreshed_on_its_own() = runBlocking {
+        val p = panel()
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        r.sync(listOf(Kind.MOVIE))
+        assertEquals(0, r.db.count(Kind.LIVE))
+        assertEquals(1, r.db.count(Kind.MOVIE))
+        assertEquals(0, r.db.count(Kind.SERIES))
+        val asked = synchronized(p.paths) { p.paths.toList() }
+        assertTrue(asked.any { it.contains("get_vod_streams") })
+        assertFalse(asked.any { it.contains("get_live_streams") || it.contains("action=get_series") })
+        assertEquals(listOf(Kind.LIVE, Kind.SERIES), r.staleKinds())
+        assertTrue(r.lastSync(Kind.MOVIE) > 0)
+        r.sync(listOf(Kind.LIVE))
+        assertEquals(50, r.db.count(Kind.LIVE))
+        assertEquals(listOf(Kind.SERIES), r.staleKinds())
+    }
+
+    @Test
+    fun sorting_recents_catchup_and_locks() = runBlocking {
+        val p = panel()
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        r.sync()
+        val db = r.db
+        assertEquals("Channel 1 SD", db.items(Kind.LIVE, null, false, null, 1, 0, sort = Db.SORT_AZ).first().name)
+        assertEquals("Channel 9 SD", db.items(Kind.LIVE, null, false, null, 1, 0, sort = Db.SORT_ZA).first().name)
+
+        assertEquals(1, db.archiveCount())
+        val archived = db.items(Kind.LIVE, null, false, null, archiveOnly = true)
+        assertEquals(listOf(1001), archived.map { it.id })
+        assertEquals(3, archived.first().archive)
+
+        db.touchRecent(Kind.LIVE, 1005)
+        Thread.sleep(5)
+        db.touchRecent(Kind.LIVE, 1010)
+        assertEquals(listOf(1010, 1005), db.items(Kind.LIVE, null, false, null, recentOnly = true).map { it.id })
+        assertEquals(2, db.recentCount(Kind.LIVE))
+
+        // Category 2 holds the 25 even channels, 1010 among them.
+        db.setLocked(Kind.LIVE, "2", true)
+        assertEquals(setOf("2"), db.lockedCategories(Kind.LIVE))
+        assertEquals(25, db.count(Kind.LIVE, hideLocked = true))
+        assertEquals(listOf(1005), db.items(Kind.LIVE, null, false, null, recentOnly = true, hideLocked = true).map { it.id })
+        assertEquals(0, db.items(Kind.LIVE, null, false, "Channel 10", hideLocked = true).size)
+
+        assertFalse(r.hideLocked)            // no PIN yet, nothing is hidden
+        r.setPin("1234")
+        assertTrue(r.hideLocked)
+        assertFalse(r.checkPin("0000"))
+        assertTrue(r.checkPin("1234"))
+        r.unlocked = true
+        assertFalse(r.hideLocked)
+    }
+
+    @Test
+    fun hidden_categories_leave_lists_search_and_counts() = runBlocking {
+        val p = panel()
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        r.sync()
+        val db = r.db
+        db.setFav(Kind.LIVE, 1010, true)
+        db.touchRecent(Kind.LIVE, 1012)
+
+        // Category 2 holds the 25 even channels.
+        db.setHidden(Kind.LIVE, "2", true)
+        assertEquals(setOf("2"), db.hiddenCategories(Kind.LIVE))
+        assertEquals(1, db.hiddenCount(Kind.LIVE))
+        assertEquals(listOf("News"), db.categories(Kind.LIVE).map { it.name })
+        assertEquals(listOf("News", "Sports"), db.categories(Kind.LIVE, includeHidden = true).map { it.name })
+        assertEquals(25, db.count(Kind.LIVE))
+        assertEquals(25, db.items(Kind.LIVE, null, false, null).size)                 // "All"
+        assertEquals(0, db.items(Kind.LIVE, null, false, "Channel 10").size)          // search
+        assertNull(db.itemByNum(Kind.LIVE, 10))
+        assertEquals(1011, db.itemByNum(Kind.LIVE, 11)!!.id)
+        // Asked for by id it still opens, and what the user picked by hand stays.
+        assertEquals(25, db.items(Kind.LIVE, "2", false, null).size)
+        assertEquals(listOf(1010), db.items(Kind.LIVE, null, true, null).map { it.id })
+        assertEquals(listOf(1012), db.items(Kind.LIVE, null, false, null, recentOnly = true).map { it.id })
+        // Movies are a different section and are untouched.
+        assertEquals(1, db.categories(Kind.MOVIE).size)
+
+        // The choice survives a refresh of the list.
+        r.sync(listOf(Kind.LIVE))
+        assertEquals(25, db.count(Kind.LIVE))
+
+        db.setHiddenAll(Kind.LIVE, listOf("1", "2"))
+        assertEquals(0, db.count(Kind.LIVE))
+        db.setHiddenAll(Kind.LIVE, emptyList())
+        assertEquals(50, db.count(Kind.LIVE))
+        assertEquals(1010, db.itemByNum(Kind.LIVE, 10)!!.id)
+    }
+
+    @Test
+    fun stream_format_fallback_is_remembered_for_the_session() {
+        val live = "http://h:80/live/u/p/7.ts"
+        assertEquals("ts", XtreamApi.liveFormatOf(live))
+        assertEquals("m3u8", XtreamApi.liveFormatOf("http://h/live/u/p/7.m3u8?token=1"))
+        assertNull(XtreamApi.liveFormatOf("http://h/movie/u/p/7.mkv"))
+        assertNull(XtreamApi.liveFormatOf("http://h/timeshift/u/p/60/2026-01-01:08-30/7.ts"))
+        assertEquals("http://h:80/live/u/p/7.m3u8", XtreamApi.withLiveFormat(live, "m3u8"))
+        assertEquals(live, XtreamApi.withLiveFormat("http://h:80/live/u/p/7.m3u8", "ts"))
+        assertEquals("http://h/live/u/p/7.ts?token=1", XtreamApi.withLiveFormat("http://h/live/u/p/7.m3u8?token=1", "ts"))
+        assertEquals("http://h/movie/u/p/7.mkv", XtreamApi.withLiveFormat("http://h/movie/u/p/7.mkv", "m3u8"))
+
+        val r = repo()
+        assertEquals("ts", r.formatFor(1))
+        r.reportFormat(1, "m3u8", "ts")          // channel 1 only played as HLS
+        assertEquals("m3u8", r.formatFor(1))     // remembered for that channel
+        assertEquals("ts", r.formatFor(2))       // one channel does not change the rest
+        r.reportFormat(2, "m3u8", "ts")          // a second in a row does
+        assertEquals("m3u8", r.formatFor(3))
+        r.reportFormat(3, "m3u8", "m3u8")
+        assertEquals("m3u8", r.formatFor(4))
+        r.liveFormat = "ts"                      // touching the setting starts over
+        assertEquals("ts", r.formatFor(1))
+        assertEquals("ts", r.formatFor(4))
+        // A lone odd channel between working ones never flips the session.
+        r.reportFormat(5, "m3u8", "ts")
+        r.reportFormat(6, "ts", "ts")
+        r.reportFormat(7, "m3u8", "ts")
+        assertEquals("ts", r.formatFor(8))
+    }
+
+    @Test
+    fun guide_table_and_catchup_address() = runBlocking {
+        val p = panel()
+        val r = repo()
+        val a = r.login(p.url, "demo", "demo")
+        val guide = r.epgTable(1001)
+        assertEquals(listOf("Morning Show", "Evening News", "Weather"), guide.map { it.title })   // sorted by start
+        assertTrue(guide[0].archived)
+        assertFalse(guide[1].archived)
+        val url = XtreamApi.timeshiftUrl(a, 1001, guide[0].startRaw, guide[0].start, 90)
+        assertTrue(url, url.endsWith("/timeshift/demo/demo/90/2026-01-01:08-30/1001.ts"))
+        r.epgShift = 2
+        // The fake panel stamps times from "now" on every request, so allow a second or two of drift.
+        val moved = r.epgTable(1001)[0].start - guide[0].start
+        assertTrue("shifted by $moved s", moved in 7200L..7203L)
+        r.epgShift = 0
+    }
+
+    @Test
+    fun several_users_can_be_kept_and_switched() = runBlocking {
+        val p = panel()
+        val r = repo()
+        val first = r.login(p.url, "demo", "demo")
+        val second = r.login("http://${p.url}/old/", "demo", "demo")     // redirects to the same panel
+        assertEquals(first.id, second.id)                                 // same server and user: one profile
+        assertEquals(1, r.accounts.size)
+        // A second repository reads the same stored profiles back.
+        assertEquals(listOf("demo"), repo().accounts.map { it.username })
+        r.logout()
+        assertNull(r.account)
+        assertTrue(r.accounts.isEmpty())
+    }
+}

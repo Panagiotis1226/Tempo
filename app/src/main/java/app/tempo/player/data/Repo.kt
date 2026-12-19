@@ -1,0 +1,389 @@
+package app.tempo.player.data
+
+import android.content.Context
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+sealed class SyncState {
+    object Idle : SyncState()
+    /** [done] of [total] lists are in. */
+    data class Running(val done: Int, val total: Int = 3) : SyncState()
+    data class Failed(val message: String) : SyncState()
+}
+
+/**
+ * Profiles, settings and the catalogue. Every profile keeps its own catalogue file, so
+ * favourites, resume positions and locks stay with the profile they belong to.
+ *
+ * @param fixedDb used by tests: one database for every profile
+ */
+class Repo(private val context: Context, val http: OkHttpClient, private val fixedDb: Db? = null) {
+    private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
+    val api = XtreamApi(http)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncLock = Mutex()
+    private val pending = LinkedHashSet<Int>()
+    private val databases = HashMap<Int, Db>()
+
+    private val _sync = MutableStateFlow<SyncState>(SyncState.Idle)
+    val sync: StateFlow<SyncState> = _sync
+
+    /** Bumped every time a list finishes importing. */
+    private val _version = MutableStateFlow(0)
+    val version: StateFlow<Int> = _version
+
+    /** Emits the kind whose list was just replaced, so the screen showing it can reload. */
+    private val _changed = MutableSharedFlow<Int>(extraBufferCapacity = 16)
+    val changed: SharedFlow<Int> = _changed
+
+    // ------------------------------------------------------------------ EPG cache (declared early: select() uses it)
+    private val epgCache = object : LinkedHashMap<Int, Pair<Long, List<Epg>>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Pair<Long, List<Epg>>>?) = size > 300
+    }
+
+    // ------------------------------------------------------------------ profiles
+    var accounts: List<Account> = loadAccounts()
+        private set
+
+    var account: Account? = accounts.firstOrNull { it.id == prefs.getInt("current", 0) } ?: accounts.firstOrNull()
+        private set
+
+    var db: Db = dbFor(account?.id ?: 0)
+        private set
+
+    private fun dbFor(id: Int): Db = fixedDb ?: synchronized(databases) {
+        databases.getOrPut(id) { Db(context, dbName(id)) }
+    }
+
+    private fun dbName(id: Int) = if (id == 0) "catalogue.db" else "catalogue_$id.db"
+
+    private fun loadAccounts(): List<Account> {
+        val json = prefs.getString("accounts", null)
+        if (json != null) {
+            return runCatching {
+                JsonParser.parseString(json).asJsonArray.map { el ->
+                    val o = el.asJsonObject
+                    Account(
+                        baseUrl = o.get("base").asString, username = o.get("user").asString, password = o.get("pass").asString,
+                        origin = o.get("origin").asString, status = o.get("status").asString, expDate = o.get("exp").asLong,
+                        maxConnections = o.get("maxcon").asInt, id = o.get("id").asInt,
+                    )
+                }
+            }.getOrDefault(emptyList())
+        }
+        // Version 1.0 kept a single account in separate keys.
+        val base = prefs.getString("base", null) ?: return emptyList()
+        val old = Account(
+            baseUrl = base,
+            username = prefs.getString("user", "") ?: "",
+            password = prefs.getString("pass", "") ?: "",
+            origin = prefs.getString("origin", "") ?: "",
+            status = prefs.getString("status", "") ?: "",
+            expDate = prefs.getLong("exp", 0),
+            maxConnections = prefs.getInt("maxcon", 0),
+            id = 0,
+        )
+        val at = prefs.getLong("synced_at", 0)
+        prefs.edit().apply {
+            // Live TV is left out on purpose: the catch-up flags need one fresh download.
+            putLong(syncKey(0, Kind.MOVIE), at); putLong(syncKey(0, Kind.SERIES), at)
+            for (k in arrayOf("base", "user", "pass", "origin", "status", "exp", "maxcon", "synced_at")) remove(k)
+        }.apply()
+        return listOf(old).also { saveAccounts(it, 0) }
+    }
+
+    private fun saveAccounts(list: List<Account>, current: Int?) {
+        val arr = JsonArray()
+        for (a in list) {
+            arr.add(JsonObject().apply {
+                addProperty("id", a.id); addProperty("base", a.baseUrl); addProperty("user", a.username)
+                addProperty("pass", a.password); addProperty("origin", a.origin); addProperty("status", a.status)
+                addProperty("exp", a.expDate); addProperty("maxcon", a.maxConnections)
+            })
+        }
+        prefs.edit().putString("accounts", arr.toString()).apply {
+            if (current != null) putInt("current", current) else remove("current")
+        }.apply()
+    }
+
+    private fun select(a: Account?) {
+        account = a
+        db = dbFor(a?.id ?: 0)
+        unlocked = false
+        forgetFormats()
+        synchronized(epgCache) { epgCache.clear() }
+        _version.value = _version.value + 1
+    }
+
+    /** Signs in and makes that profile the current one. A profile that already exists is updated. */
+    suspend fun login(url: String, username: String, password: String): Account = withContext(Dispatchers.IO) {
+        val fresh = api.login(url, username, password)
+        val existing = accounts.firstOrNull { it.baseUrl == fresh.baseUrl && it.username == fresh.username }
+        val a = fresh.copy(id = existing?.id ?: ((accounts.maxOfOrNull { it.id } ?: -1) + 1))
+        accounts = accounts.filter { it.id != a.id } + a
+        saveAccounts(accounts, a.id)
+        select(a)
+        a
+    }
+
+    fun switchTo(id: Int) {
+        val a = accounts.firstOrNull { it.id == id } ?: return
+        prefs.edit().putInt("current", id).apply()
+        select(a)
+    }
+
+    /** Removes the current profile and everything stored for it. */
+    fun logout() {
+        val a = account ?: return
+        accounts = accounts.filter { it.id != a.id }
+        val next = accounts.firstOrNull()
+        saveAccounts(accounts, next?.id)
+        prefs.edit().apply { for (k in ALL) remove(syncKey(a.id, k)) }.apply()
+        if (fixedDb != null) {
+            scope.launch { fixedDb.clearAll() }
+        } else {
+            synchronized(databases) { databases.remove(a.id) }?.close()
+            context.deleteDatabase(dbName(a.id))
+        }
+        select(next)
+    }
+
+    // ------------------------------------------------------------------ settings
+    var liveFormat: String
+        get() = prefs.getString("live_format", "ts") ?: "ts"
+        set(value) {
+            prefs.edit().putString("live_format", value).apply()
+            forgetFormats()
+        }
+
+    // What the player learned this session about which stream format really plays. Nothing here is
+    // saved: the setting above stays the user's choice, and a restart starts from it again.
+    private val channelFormat = HashMap<Int, String>()
+    private var sessionFormat: String? = null
+    private var fallbackStreak = 0
+
+    /** The format to try first for a channel: what worked for it before, else what has been working, else the setting. */
+    @Synchronized
+    fun formatFor(streamId: Int): String = channelFormat[streamId] ?: sessionFormat ?: liveFormat
+
+    /**
+     * The player reports each channel that starts. After two channels in a row only played in the
+     * other format, that format is tried first for the rest of the session, so zapping is not slowed
+     * down by a failed attempt on every channel.
+     */
+    @Synchronized
+    fun reportFormat(streamId: Int, format: String, firstChoice: String) {
+        if (format != firstChoice) {
+            channelFormat[streamId] = format
+            if (++fallbackStreak >= 2) sessionFormat = format
+        } else if (channelFormat[streamId] == null) {
+            fallbackStreak = 0
+        }
+    }
+
+    @Synchronized
+    private fun forgetFormats() {
+        channelFormat.clear()
+        sessionFormat = null
+        fallbackStreak = 0
+    }
+
+    var time24: Boolean
+        get() = prefs.getBoolean("time24", true)
+        set(value) = prefs.edit().putBoolean("time24", value).apply()
+
+    /** Hours added to every guide time, for panels whose guide is off by a time zone. */
+    var epgShift: Int
+        get() = prefs.getInt("epg_shift", 0)
+        set(value) {
+            prefs.edit().putInt("epg_shift", value).apply()
+            synchronized(epgCache) { epgCache.clear() }
+        }
+
+    var autoRefresh: Boolean
+        get() = prefs.getBoolean("auto_refresh", true)
+        set(value) = prefs.edit().putBoolean("auto_refresh", value).apply()
+
+    var autoNext: Boolean
+        get() = prefs.getBoolean("auto_next", true)
+        set(value) = prefs.edit().putBoolean("auto_next", value).apply()
+
+    var externalPlayer: Boolean
+        get() = prefs.getBoolean("external_player", false)
+        set(value) = prefs.edit().putBoolean("external_player", value).apply()
+
+    fun sort(kind: Int): Int = prefs.getInt("sort_$kind", Db.SORT_DEFAULT)
+    fun setSort(kind: Int, sort: Int) = prefs.edit().putInt("sort_$kind", sort).apply()
+
+    fun clock(): SimpleDateFormat = SimpleDateFormat(if (time24) "HH:mm" else "h:mm a", Locale.getDefault())
+
+    // ------------------------------------------------------------------ parental lock
+    val hasPin: Boolean get() = prefs.getString("pin", null) != null
+
+    /** True once the PIN was entered; lasts until the app is closed or locked again. */
+    var unlocked = false
+
+    /** Locked categories stay out of lists and search until the PIN is entered. */
+    val hideLocked: Boolean get() = hasPin && !unlocked
+
+    fun checkPin(pin: String): Boolean = prefs.getString("pin", null) == hash(pin)
+
+    fun setPin(pin: String?) {
+        if (pin == null) prefs.edit().remove("pin").apply() else prefs.edit().putString("pin", hash(pin)).apply()
+    }
+
+    private fun hash(pin: String): String =
+        MessageDigest.getInstance("SHA-256").digest("tempo:$pin".toByteArray()).joinToString("") { "%02x".format(it) }
+
+    // ------------------------------------------------------------------ catalogue refresh
+    private fun syncKey(id: Int, kind: Int) = "synced_${id}_$kind"
+
+    fun lastSync(kind: Int): Long = prefs.getLong(syncKey(account?.id ?: 0, kind), 0)
+
+    /** When the oldest of the three lists was fetched; 0 when one never was. */
+    val lastSync: Long get() = ALL.minOf { lastSync(it) }
+
+    fun staleKinds(): List<Int> {
+        val now = System.currentTimeMillis()
+        return ALL.filter { now - lastSync(it) > REFRESH_AFTER_MS }
+    }
+
+    fun needsSync(): Boolean = staleKinds().isNotEmpty()
+
+    /** Refreshes the given lists in the background. Requests made during a refresh run after it. */
+    fun startSync(kinds: List<Int> = ALL) {
+        scope.launch { sync(kinds) }
+    }
+
+    suspend fun sync(kinds: List<Int> = ALL) {
+        synchronized(pending) { pending.addAll(kinds) }
+        if (!syncLock.tryLock()) return      // the running refresh picks these up when it is done
+        try {
+            while (true) {
+                val batch = synchronized(pending) { pending.toList().also { pending.clear() } }
+                val a = account
+                if (batch.isEmpty() || a == null) break
+                runBatch(a, dbFor(a.id), batch)
+            }
+        } finally {
+            syncLock.unlock()
+        }
+        if (synchronized(pending) { pending.isNotEmpty() } && account != null) sync(emptyList())
+    }
+
+    private suspend fun runBatch(a: Account, target: Db, kinds: List<Int>) {
+        _sync.value = SyncState.Running(0, kinds.size)
+        var done = 0
+        val failures = ArrayList<String>()
+        coroutineScope {
+            // The lists download side by side. Each one streams straight from the socket
+            // into the database.
+            kinds.map { kind ->
+                async(Dispatchers.IO) {
+                    try {
+                        importKind(a, target, kind)
+                        prefs.edit().putLong(syncKey(a.id, kind), System.currentTimeMillis()).apply()
+                    } catch (e: Exception) {
+                        synchronized(failures) { failures.add(e.message ?: e.javaClass.simpleName) }
+                    }
+                    val n = synchronized(failures) { ++done }
+                    _version.value = _version.value + 1
+                    _changed.tryEmit(kind)
+                    _sync.value = SyncState.Running(n, kinds.size)
+                }
+            }.awaitAll()
+        }
+        _sync.value = if (failures.size == kinds.size) SyncState.Failed(failures.first()) else SyncState.Idle
+    }
+
+    private fun importKind(a: Account, target: Db, kind: Int) {
+        val (catAction, listAction, idField, iconField) = when (kind) {
+            Kind.LIVE -> Actions("get_live_categories", "get_live_streams", "stream_id", "stream_icon")
+            Kind.MOVIE -> Actions("get_vod_categories", "get_vod_streams", "stream_id", "stream_icon")
+            else -> Actions("get_series_categories", "get_series", "series_id", "cover")
+        }
+        val cats = ArrayList<Pair<String, String>>()
+        api.eachRow(a, catAction) { r ->
+            val id = r["category_id"]
+            if (!id.isNullOrEmpty()) cats.add(id to (r["category_name"] ?: "").trim())
+        }
+        val imp = target.importer(kind)
+        try {
+            api.eachRow(a, listAction) { r ->
+                val id = r[idField]?.toIntOrNull() ?: return@eachRow
+                val archived = r["tv_archive"]?.toIntOrNull() == 1
+                imp.add(
+                    id = id,
+                    num = r["num"]?.toIntOrNull() ?: 0,
+                    name = (r["name"] ?: "").trim(),
+                    icon = r[iconField] ?: "",
+                    cat = r["category_id"] ?: "",
+                    ext = r["container_extension"] ?: "",
+                    rating = r["rating"] ?: "",
+                    archive = if (archived) (r["tv_archive_duration"]?.toIntOrNull() ?: 1).coerceAtLeast(1) else 0,
+                    added = (r["added"] ?: r["last_modified"])?.toLongOrNull() ?: 0L,
+                )
+            }
+        } catch (e: Exception) {
+            imp.abort()
+            throw e
+        }
+        imp.commit(cats)
+    }
+
+    private data class Actions(val cats: String, val list: String, val id: String, val icon: String)
+
+    // ------------------------------------------------------------------ EPG (on demand)
+    private fun shifted(list: List<Epg>): List<Epg> {
+        val by = epgShift * 3600L
+        return if (by == 0L) list else list.map { it.copy(start = it.start + by, end = it.end + by) }
+    }
+
+    /** Now and next for one channel. Cached for a few minutes; never throws. */
+    suspend fun epg(streamId: Int): List<Epg> {
+        val a = account ?: return emptyList()
+        val now = System.currentTimeMillis()
+        synchronized(epgCache) { epgCache[streamId] }?.let { (at, list) ->
+            if (now - at < EPG_TTL_MS) return list
+        }
+        return withContext(Dispatchers.IO) {
+            val list = try {
+                shifted(api.shortEpg(a, streamId))
+            } catch (e: Exception) {
+                emptyList()
+            }
+            synchronized(epgCache) { epgCache[streamId] = now to list }
+            list
+        }
+    }
+
+    /** The whole guide for one channel, past and future. Throws when the panel cannot be reached. */
+    suspend fun epgTable(streamId: Int): List<Epg> {
+        val a = account ?: return emptyList()
+        return withContext(Dispatchers.IO) { shifted(api.epgTable(a, streamId)) }
+    }
+
+    companion object {
+        val ALL = listOf(Kind.LIVE, Kind.MOVIE, Kind.SERIES)
+        private const val REFRESH_AFTER_MS = 12 * 60 * 60 * 1000L
+        private const val EPG_TTL_MS = 5 * 60 * 1000L
+    }
+}

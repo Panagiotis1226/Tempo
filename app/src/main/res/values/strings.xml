@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tempo Player</string>
+    <string name="live">Live TV</string>
+    <string name="movies">Movies</string>
+    <string name="series">Series</string>
+    <string name="settings">Settings</string>
+    <string name="favourites">Favourites</string>
+    <string name="all">All</string>
+    <string name="search">Search</string>
+    <string name="server_url">Server address, e.g. http://example.com:8080</string>
+    <string name="username">Username</string>
+    <string name="password">Password</string>
+    <string name="sign_in">Sign in</string>
+    <string name="play">Play</string>
+    <string name="resume">Resume</string>
+    <string name="start_over">Play from start</string>
+    <string name="add_fav">Add to favourites</string>
+    <string name="remove_fav">Remove from favourites</string>
+    <string name="refresh">Refresh</string>
+    <string name="recent">Recently watched</string>
+    <string name="catchup">Catch-up</string>
+    <string name="users">Users</string>
+    <string name="guide">Programme guide</string>
+</resources>

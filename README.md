@@ -1,1 +1,84 @@
-# Tempo
+# Tempo Player
+
+A fast, remote-friendly IPTV player for Android TV and Fire TV. Sign in with the Xtream Codes
+details your provider gave you (server address, username, password) and watch live TV, movies
+and series.
+
+Tempo Player is only a player. It comes with no channels, playlists or subscriptions, and it is
+not affiliated with any IPTV provider or with any other player app.
+
+## Features
+
+- **Live TV** with a channel list over the video, number entry, last-channel button and a
+  programme guide
+- **Movies and series** with resume, next-episode autoplay and search
+- **Catch-up** for channels whose provider keeps an archive
+- Handles large line-ups: lists are stored on the device and scroll without loading pauses
+- Favourites, recently watched, sorting, and hiding categories you never use
+- Several users on one device, each with their own favourites and resume positions
+- Parental PIN to lock categories
+- Falls back between MPEG-TS and HLS by itself when a channel will not start
+- Can hand playback to another player such as VLC
+- Checks for new versions and updates itself, after asking
+
+## Install
+
+You need an Android TV device or a Fire TV that runs Fire OS. Fire TV models that run
+Vega OS (for example the Fire TV Stick 4K Select) cannot install apps from outside Amazon's store.
+
+1. On the TV, install the **Downloader** app by AFTVnews from the app store.
+2. Allow it to install apps. On Fire TV: *Settings › My Fire TV › Developer options ›
+   Install unknown apps*. If Developer options is missing, open *My Fire TV › About* and
+   press OK on the device name seven times.
+3. In Downloader, enter this address, then choose Install:
+
+   ```
+   https://github.com/Panagiotis1226/Tempo/releases/latest/download/TempoPlayer.apk
+   ```
+
+After that the app keeps itself up to date. The first time it updates, the TV asks you to
+allow Tempo Player to install apps; that is a one-time step.
+
+## Build from source
+
+Requirements: JDK 17 and the Android SDK (platform 36). Then:
+
+```bash
+./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/
+./gradlew :app:testDebugUnitTest    # unit and screen tests, no device needed
+./gradlew :app:assembleRelease      # shrunk build, ARM only; add -PallAbis for an emulator
+```
+
+A release build is signed with the debug key unless `keystore.properties` exists; see
+`keystore.properties.example`. Android only installs an update over an existing app when both
+are signed with the same key, so a build of your own cannot update an official install, and
+the other way round. Uninstall first when switching.
+
+## How updates work
+
+A release build reads [`update.json`](update.json) from this repository when it starts, at
+most twice a day, and from *Settings › Check for updates*. If `versionCode` there is higher
+than its own, it offers the update, downloads the APK from `url`, checks it against `sha256`
+and hands it to the system installer, which asks the user before installing.
+
+To publish a version:
+
+1. Raise `versionCode` and `versionName` in `app/build.gradle.kts` and build the release.
+2. Create a GitHub release tagged `v<versionName>` with the APK attached as `TempoPlayer.apk`.
+3. Update `versionCode`, `versionName`, `url`, `sha256` and `notes` in `update.json` and push.
+
+A fork that publishes its own builds should point `UPDATE_URL` in `app/build.gradle.kts` (or
+`-PupdateUrl=...`) at its own `update.json`. An empty value turns the updater off.
+
+## Status
+
+Tested with unit tests and on an Android TV 9 emulator against a test server. Reports from
+real devices and real providers are welcome in the issue tracker.
+
+## Licence
+
+Tempo Player is free software under the [GNU General Public License v3.0](LICENSE).
+
+It uses AndroidX Media3, Leanback, OkHttp, Coil, Gson and Kotlin coroutines (Apache-2.0),
+Material icons (Apache-2.0) and the Jellyfin build of the Media3 FFmpeg audio decoder (GPL-3.0),
+which is why the app as a whole is GPL-3.0.

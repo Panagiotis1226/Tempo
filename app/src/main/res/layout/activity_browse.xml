@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
+    <LinearLayout android:layout_width="264dp" android:layout_height="match_parent" android:background="@color/panel"
+        android:orientation="vertical" android:paddingTop="24dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal"
+            android:paddingStart="26dp" android:paddingBottom="14dp">
+            <ImageView android:id="@+id/titleIcon" android:layout_width="22dp" android:layout_height="22dp"
+                android:importantForAccessibility="no" android:tint="@color/accent" />
+            <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp"
+                android:layout_weight="1" android:fontFamily="sans-serif-medium" android:textColor="@color/text" android:textSize="20sp" />
+            <TextView android:id="@+id/editCats" style="@style/Button" android:layout_height="32dp" android:layout_marginEnd="14dp"
+                android:contentDescription="Choose which categories to show" android:drawableStart="@drawable/ic_tune" android:drawablePadding="6dp"
+                android:nextFocusDown="@+id/categories" android:paddingStart="10dp" android:paddingEnd="14dp" android:text="Edit"
+                android:textSize="12sp" />
+        </LinearLayout>
+        <androidx.leanback.widget.VerticalGridView android:id="@+id/categories" android:layout_width="match_parent" android:layout_height="match_parent" android:clipToPadding="false" android:paddingStart="12dp"
+            android:paddingEnd="12dp" android:paddingTop="4dp" android:paddingBottom="16dp" app:focusOutFront="true" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+        android:orientation="vertical" android:paddingStart="20dp" android:paddingEnd="32dp" android:paddingTop="20dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+            <EditText android:id="@+id/search" style="@style/Field" android:layout_width="0dp" android:layout_height="44dp"
+                android:layout_weight="1" android:drawableStart="@drawable/ic_search" android:drawablePadding="10dp"
+                android:drawableTint="@color/text_faint" android:hint="@string/search"
+                android:imeOptions="actionSearch|flagNoExtractUi" android:paddingStart="12dp" />
+            <TextView android:id="@+id/sort" style="@style/Button" android:layout_marginStart="10dp"
+                android:drawableStart="@drawable/ic_sort" android:paddingStart="14dp" android:textSize="14sp" />
+            <TextView android:id="@+id/refresh" style="@style/Button" android:layout_marginStart="10dp"
+                android:drawableStart="@drawable/ic_refresh" android:paddingStart="14dp" android:text="@string/refresh"
+                android:textSize="14sp" />
+        </LinearLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="8dp"
+            android:layout_weight="1">
+            <androidx.leanback.widget.VerticalGridView android:id="@+id/items" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:clipToPadding="false"
+                android:paddingTop="6dp" android:paddingBottom="16dp" app:focusOutFront="true" />
+            <TextView android:id="@+id/empty" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:gravity="center"
+                android:lineSpacingExtra="3dp" android:maxWidth="420dp" android:textColor="@color/text_dim"
+                android:textSize="15sp" />
+        </FrameLayout>
+        <LinearLayout android:id="@+id/info" android:layout_width="match_parent" android:layout_height="48dp"
+            android:layout_marginBottom="14dp" android:background="@drawable/bg_info" android:gravity="center_vertical"
+            android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp" android:visibility="gone">
+            <TextView style="@style/Overline" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Now" android:textColor="@color/accent" />
+            <TextView android:id="@+id/nowTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:textColor="@color/text_dim"
+                android:textSize="13sp" />
+            <TextView android:id="@+id/nowTitle" android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_marginStart="8dp" android:layout_weight="3" android:ellipsize="end" android:singleLine="true"
+                android:textColor="@color/text" android:textSize="14sp" />
+            <ProgressBar android:id="@+id/nowProgress" style="@android:style/Widget.ProgressBar.Horizontal"
+                android:layout_width="64dp" android:layout_height="3dp" android:layout_marginStart="12dp"
+                android:layout_marginEnd="20dp" android:progressDrawable="@drawable/progress" />
+            <TextView style="@style/Overline" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Next" />
+            <TextView android:id="@+id/nextTitle" android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_marginStart="10dp" android:layout_weight="2" android:ellipsize="end" android:singleLine="true"
+                android:textColor="@color/text_dim" android:textSize="13sp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

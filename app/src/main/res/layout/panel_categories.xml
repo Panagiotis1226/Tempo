@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="380dp" android:layout_height="match_parent" android:orientation="vertical"
+    android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="32dp">
+    <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginStart="14dp" android:layout_marginEnd="14dp"
+        android:fontFamily="sans-serif-medium" android:textColor="@color/text" android:textSize="21sp" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:layout_marginStart="14dp" android:layout_marginEnd="14dp"
+        android:lineSpacingExtra="3dp" android:text="Untick the ones you never use. Hidden categories are left out of the list, of All and of search."
+        android:textColor="@color/text_dim" android:textSize="14sp" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:layout_marginStart="14dp"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:id="@+id/showAll" style="@style/Button" android:layout_height="38dp" android:paddingStart="16dp" android:paddingEnd="16dp"
+            android:text="Show all" android:textSize="13sp" />
+        <TextView android:id="@+id/hideAll" style="@style/Button" android:layout_height="38dp" android:layout_marginStart="8dp" android:paddingStart="16dp"
+            android:paddingEnd="16dp" android:text="Hide all" android:textSize="13sp" />
+        <TextView android:id="@+id/summary" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:layout_marginEnd="14dp"
+            android:layout_weight="1" android:gravity="end" android:textColor="@color/text_faint" android:textSize="12sp" />
+    </LinearLayout>
+    <androidx.leanback.widget.VerticalGridView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="10dp"
+        android:layout_weight="1" android:clipToPadding="false" android:paddingBottom="16dp" app:focusOutFront="true" />
+</LinearLayout>

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@android:color/black">
+    <androidx.media3.ui.PlayerView android:id="@+id/player" android:layout_width="match_parent" android:layout_height="match_parent"
+        app:resize_mode="fit" app:show_buffering="when_playing" app:surface_type="surface_view" />
+    <FrameLayout android:id="@+id/overlay" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
+        <View android:layout_width="match_parent" android:layout_height="96dp" android:background="@drawable/scrim_top" />
+        <TextView android:id="@+id/hint" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|start" android:layout_marginTop="31dp"
+            android:layout_marginStart="48dp" android:letterSpacing="0.04" android:text="LEFT  Channels     RIGHT  Last channel     MENU  Options"
+            android:textColor="#CCF4F4F6" android:textSize="12sp" android:visibility="gone" />
+        <TextClock android:id="@+id/clock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end" android:layout_marginTop="28dp"
+            android:layout_marginEnd="48dp" android:fontFamily="sans-serif-medium" android:textColor="@color/text"
+            android:textSize="18sp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:background="@drawable/scrim"
+            android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="48dp"
+            android:paddingEnd="48dp" android:paddingTop="84dp" android:paddingBottom="36dp">
+            <FrameLayout android:layout_width="108dp" android:layout_height="68dp" android:background="@drawable/bg_logo">
+                <ImageView android:id="@+id/icon" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:padding="6dp"
+                    android:scaleType="fitCenter" />
+            </FrameLayout>
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="22dp"
+                android:layout_weight="1" android:orientation="vertical">
+                <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:singleLine="true"
+                    android:textColor="@color/text" android:textSize="26sp" />
+                <TextView android:id="@+id/now" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:singleLine="true"
+                    android:textColor="@color/text" android:textSize="16sp" />
+                <ProgressBar android:id="@+id/progress" style="@android:style/Widget.ProgressBar.Horizontal"
+                    android:layout_width="340dp" android:layout_height="3dp" android:layout_marginTop="10dp"
+                    android:progressDrawable="@drawable/progress" android:visibility="gone" />
+                <TextView android:id="@+id/next" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:singleLine="true"
+                    android:textColor="@color/text_dim" android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+    <LinearLayout android:id="@+id/channelPanel" android:layout_width="400dp" android:layout_height="match_parent" android:background="@drawable/bg_channels"
+        android:orientation="vertical" android:paddingTop="26dp" android:visibility="gone">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal"
+            android:paddingStart="26dp" android:paddingEnd="26dp" android:paddingBottom="12dp">
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:fontFamily="sans-serif-medium" android:text="Channels" android:textColor="@color/text" android:textSize="20sp" />
+            <TextView android:id="@+id/channelCount" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/text_faint"
+                android:textSize="13sp" />
+        </LinearLayout>
+        <androidx.leanback.widget.VerticalGridView android:id="@+id/channelList" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:clipToPadding="false" android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="12dp" />
+        <LinearLayout android:id="@+id/channelInfo" android:layout_width="match_parent" android:layout_height="58dp" android:background="@drawable/divider_top"
+            android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="26dp" android:paddingEnd="26dp">
+            <TextView style="@style/Overline" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Now" android:textColor="@color/accent" />
+            <TextView android:id="@+id/channelNow" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="12dp"
+                android:layout_weight="1" android:ellipsize="end" android:singleLine="true" android:textColor="@color/text"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <TextView android:id="@+id/digits" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end" android:layout_marginTop="76dp"
+        android:layout_marginEnd="48dp" android:background="@drawable/bg_dialog" android:fontFamily="sans-serif-medium" android:minWidth="96dp"
+        android:gravity="center" android:paddingStart="22dp" android:paddingEnd="22dp" android:paddingTop="8dp" android:paddingBottom="8dp"
+        android:textColor="@color/text" android:textSize="38sp" android:visibility="gone" />
+    <TextView android:id="@+id/note" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end" android:layout_marginTop="76dp"
+        android:layout_marginEnd="48dp" android:background="@drawable/bg_dialog" android:paddingStart="20dp" android:paddingEnd="20dp"
+        android:paddingTop="12dp" android:paddingBottom="12dp" android:textColor="@color/text" android:textSize="15sp" android:visibility="gone" />
+    <TextView android:id="@+id/message" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:background="@drawable/bg_dialog"
+        android:paddingStart="24dp" android:paddingEnd="24dp" android:paddingTop="16dp" android:paddingBottom="16dp"
+        android:textColor="@color/text" android:textSize="16sp" android:visibility="gone" />
+</FrameLayout>

@@ -1,0 +1,262 @@
+package app.tempo.player.ui
+
+import android.app.Activity
+import android.app.Dialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.leanback.widget.VerticalGridView
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.RecyclerView
+import app.tempo.player.R
+import app.tempo.player.data.Category
+import app.tempo.player.data.Kind
+import app.tempo.player.repo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+fun Activity.toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+/** One line of a side-panel menu. */
+class Option(val label: String, val icon: Int = 0, val checked: Boolean = false, val action: () -> Unit)
+
+/**
+ * A menu that slides in from the right edge, leaving the screen behind it visible.
+ * Used for every choice the app asks for, so they all look and behave the same.
+ */
+fun Activity.panel(title: String, options: List<Option>, message: String? = null): Dialog {
+    val dialog = Dialog(this, R.style.PanelDialog)
+    val root = layoutInflater.inflate(R.layout.panel_menu, null)
+    root.findViewById<TextView>(R.id.title).text = title
+    if (message != null) root.findViewById<TextView>(R.id.message).apply { text = message; visibility = View.VISIBLE }
+    val box = root.findViewById<LinearLayout>(R.id.options)
+    val anyIcon = options.any { it.icon != 0 }
+    for (o in options) {
+        val row = layoutInflater.inflate(R.layout.row_menu, box, false)
+        row.findViewById<TextView>(R.id.name).text = o.label
+        // When only some rows have an icon the others keep the gap, so every label starts at the same place.
+        row.findViewById<ImageView>(R.id.icon).apply {
+            if (o.icon != 0) setImageResource(o.icon)
+            visibility = if (o.icon != 0) View.VISIBLE else if (anyIcon) View.INVISIBLE else View.GONE
+        }
+        if (o.checked) row.findViewById<View>(R.id.check).visibility = View.VISIBLE
+        row.setOnClickListener {
+            dialog.dismiss()
+            o.action()
+        }
+        box.addView(row)
+    }
+    dialog.setContentView(root)
+    dialog.window?.apply {
+        setGravity(Gravity.END)
+        setLayout((380 * resources.displayMetrics.density).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+    dialog.show()
+    (box.getChildAt(options.indexOfFirst { it.checked }.coerceAtLeast(0)))?.requestFocus()
+    return dialog
+}
+
+/**
+ * A side panel for ticking which categories of one section are shown. Nothing is saved until the
+ * panel closes; [onChanged] then runs if the choice is different from before.
+ */
+fun ComponentActivity.chooseCategories(kind: Int, onChanged: () -> Unit) {
+    val dialog = Dialog(this, R.style.PanelDialog)
+    val root = layoutInflater.inflate(R.layout.panel_categories, null)
+    val section = when (kind) {
+        Kind.LIVE -> getString(R.string.live)
+        Kind.MOVIE -> getString(R.string.movies)
+        else -> getString(R.string.series)
+    }
+    root.findViewById<TextView>(R.id.title).text = "$section categories"
+    val list = root.findViewById<VerticalGridView>(R.id.list)
+    val summary = root.findViewById<TextView>(R.id.summary)
+    var cats: List<Category> = emptyList()
+    val hidden = HashSet<String>()
+    var before: Set<String> = emptySet()
+
+    fun renderSummary() {
+        val shown = cats.count { it.id !in hidden }
+        summary.text = if (shown == cats.size) "All ${cats.size} shown" else "$shown of ${cats.size} shown"
+    }
+
+    class Holder(v: View) : RecyclerView.ViewHolder(v) {
+        val name: TextView = v.findViewById(R.id.name)
+        val count: TextView = v.findViewById(R.id.count)
+        val check: View = v.findViewById(R.id.check)
+    }
+
+    fun paint(h: Holder, shown: Boolean) {
+        h.check.visibility = if (shown) View.VISIBLE else View.INVISIBLE
+        h.name.alpha = if (shown) 1f else 0.5f
+    }
+
+    val adapter = object : RecyclerView.Adapter<Holder>() {
+        override fun getItemCount() = cats.size
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val h = Holder(layoutInflater.inflate(R.layout.row_pick, parent, false))
+            h.itemView.setOnClickListener {
+                val c = cats.getOrNull(h.bindingAdapterPosition) ?: return@setOnClickListener
+                if (!hidden.remove(c.id)) hidden.add(c.id)
+                paint(h, c.id !in hidden)
+                renderSummary()
+            }
+            return h
+        }
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val c = cats[position]
+            holder.name.text = c.name
+            holder.count.text = c.count.toString()
+            paint(holder, c.id !in hidden)
+        }
+    }
+    list.setNumColumns(1)
+    list.setColumnWidth(0)
+    list.itemAnimator = null
+    list.adapter = adapter
+    root.findViewById<View>(R.id.showAll).setOnClickListener {
+        hidden.clear()
+        adapter.notifyDataSetChanged()
+        renderSummary()
+    }
+    root.findViewById<View>(R.id.hideAll).setOnClickListener {
+        cats.mapTo(hidden) { it.id }
+        adapter.notifyDataSetChanged()
+        renderSummary()
+    }
+    dialog.setContentView(root)
+    dialog.window?.apply {
+        setGravity(Gravity.END)
+        setLayout((380 * resources.displayMetrics.density).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+    dialog.setOnDismissListener {
+        if (hidden == before) return@setOnDismissListener
+        val save = hidden.toList()
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { repo.db.setHiddenAll(kind, save) }
+            onChanged()
+        }
+    }
+    dialog.show()
+    lifecycleScope.launch {
+        val db = repo.db
+        val (all, was) = withContext(Dispatchers.IO) { db.categories(kind, includeHidden = true) to db.hiddenCategories(kind) }
+        cats = all
+        // Only what the provider still lists is kept, so the saved set cannot grow without end.
+        was.filterTo(hidden) { id -> all.any { it.id == id } }
+        before = HashSet(hidden)
+        adapter.notifyDataSetChanged()
+        renderSummary()
+        list.requestFocus()
+    }
+}
+
+/** Asks for a numeric PIN in the side panel. [onPin] gets whatever was typed, never empty. */
+fun Activity.askPin(title: String, onPin: (String) -> Unit) {
+    lateinit var field: EditText
+    lateinit var dialog: Dialog
+    fun submit() {
+        val pin = field.text.toString().trim()
+        dialog.dismiss()
+        if (pin.isNotEmpty()) onPin(pin)
+    }
+    dialog = panel(title, listOf(Option("Confirm", R.drawable.ic_check) { submit() }, Option("Cancel") {}))
+    field = dialog.findViewById<EditText>(R.id.field).apply {
+        visibility = View.VISIBLE
+        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        hint = "PIN"
+        setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_DONE) {
+                submit(); true
+            } else false
+        }
+    }
+    dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+    field.requestFocus()
+}
+
+/** Runs [then] straight away when nothing is locked, otherwise after the right PIN. */
+fun Activity.withPin(then: () -> Unit) {
+    if (!repo.hideLocked) {
+        then(); return
+    }
+    askPin("Enter the parental PIN") { pin ->
+        if (repo.checkPin(pin)) {
+            repo.unlocked = true
+            then()
+        } else toast("Wrong PIN")
+    }
+}
+
+/** Cards grow slightly and rise above their neighbours while they hold the highlight. */
+fun View.liftOnFocus(scale: Float = 1.05f) {
+    val rise = 10 * resources.displayMetrics.density
+    setOnFocusChangeListener { v, has ->
+        v.animate().scaleX(if (has) scale else 1f).scaleY(if (has) scale else 1f)
+            .translationZ(if (has) rise else 0f).setDuration(130).start()
+    }
+}
+
+/** Turns a panel's "01:30:00" into "1h 30m"; anything else is shown as it came. */
+fun runtime(raw: String): String {
+    val p = raw.trim().split(':').map { it.toIntOrNull() ?: return raw.trim() }
+    val (h, m) = when (p.size) {
+        3 -> p[0] to p[1]
+        2 -> 0 to p[0]
+        else -> return raw.trim()
+    }
+    return when {
+        h > 0 && m > 0 -> "${h}h ${m}m"
+        h > 0 -> "${h}h"
+        m > 0 -> "${m}m"
+        else -> ""
+    }
+}
+
+/** Up to two letters to stand in for a missing channel logo. */
+fun initials(name: String): String {
+    val words = name.split(' ', '-', '_', '.', ':', '|').filter { w -> w.any { it.isLetterOrDigit() } }
+    val letters = when {
+        words.isEmpty() -> ""
+        words.size == 1 -> words[0].filter { it.isLetterOrDigit() }.take(2)
+        else -> "" + words[0].first { it.isLetterOrDigit() } + words[1].first { it.isLetterOrDigit() }
+    }
+    return letters.uppercase()
+}
+
+object Launch {
+    /** Plays the current [Playlist] entry in the built-in player, or hands it to another app if the user chose that. */
+    fun play(activity: Activity) {
+        val e = Playlist.current()
+        if (activity.repo.externalPlayer && external(activity, e.url, e.title)) return
+        activity.startActivity(Intent(activity, PlayerActivity::class.java))
+    }
+
+    /** @return false when no other app can play video */
+    fun external(activity: Activity, url: String, title: String): Boolean {
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), "video/*")
+            .putExtra("title", title).putExtra(Intent.EXTRA_TITLE, title)
+        return try {
+            activity.startActivity(Intent.createChooser(view, "Play with"))
+            true
+        } catch (e: ActivityNotFoundException) {
+            activity.toast("No other video player is installed")
+            false
+        }
+    }
+}

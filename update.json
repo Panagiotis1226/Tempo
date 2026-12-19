@@ -1,10 +1,12 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4",
+  "versionCode": 6,
+  "versionName": "1.5",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "596c92b9d4197612b1b7c0a26e7c1b3c33d7cdb81f121d6de4a0f02b0a0e2b52",
+  "sha256": "d4d195c431980e355a5160f1882c2d88a25d334a051a7c4a2313c6f84bb243b7",
   "notes": [
-    "The app now checks for new versions and can update itself",
-    "Check for updates added to Settings"
+    "New playback settings: buffer size, video decoder, picture size, audio and subtitle language",
+    "User-Agent can be changed in Settings",
+    "Choose how old lists get before they refresh",
+    "Search when choosing which categories to show"
   ]
 }

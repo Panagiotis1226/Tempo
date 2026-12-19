@@ -126,13 +126,38 @@ class SettingsActivity : ComponentActivity() {
         out += Row("Refresh Movies", stamp(Kind.MOVIE), "Downloads the movie list again. Live TV and series are left alone.") { refresh(listOf(Kind.MOVIE), "Movies") }
         out += Row("Refresh Series", stamp(Kind.SERIES), "Downloads the series list again. Live TV and movies are left alone.") { refresh(listOf(Kind.SERIES), "Series") }
         out += Row("Refresh everything", "", "Downloads all three lists again.") { refresh(Repo.ALL, "everything") }
-        out += Row("Refresh when the app opens", onOff(repo.autoRefresh), "When on, any list older than 12 hours is refreshed in the background as the app starts. When off, lists only change when you refresh them.") {
+        out += Row("Refresh when the app opens", onOff(repo.autoRefresh), "When on, any list older than ${Choices.refresh(repo.refreshHours)} is refreshed in the background as the app starts. When off, lists only change when you refresh them.") {
             repo.autoRefresh = !repo.autoRefresh; build()
+        }
+        if (repo.autoRefresh) out += Row("Refresh lists older than", Choices.refresh(repo.refreshHours), "How old a list may get before it is downloaded again when the app opens. Choose a longer time if your provider's lists rarely change or take long to download.") {
+            val now = repo.refreshHours
+            panel("Refresh lists older than", Choices.REFRESH_HOURS.map { (h, label) -> Option(label, checked = h == now) { repo.refreshHours = h; build() } })
         }
         out += Row("Hidden categories", if (hiddenTotal == 0) "None" else hiddenTotal.toString(), "Choose which categories Live TV, Movies and Series show. Hidden ones are left out of the lists, of All and of search. The same choice is behind Edit at the top of each category list.") { chooseHidden() }
         out += Row("Playback")
         out += Row("Live stream format", if (repo.liveFormat == "m3u8") "HLS" else "MPEG-TS", "The format tried first. MPEG-TS changes channel fastest and suits most providers. If a channel will not start in one format the player tries the other by itself, so this only needs changing when most channels are slow to start.") {
             repo.liveFormat = if (repo.liveFormat == "m3u8") "ts" else "m3u8"; build()
+        }
+        out += Row("Buffer", Choices.buffer(repo.buffer), "How much video is collected before it is shown. Small changes channel fastest. Large waits a few seconds longer and copes better with a connection that stutters. Normal suits most connections.") {
+            val now = repo.buffer
+            fun pick(value: Int, label: String) = Option(label, checked = value == now) { repo.buffer = value; build() }
+            panel("Buffer", listOf(
+                pick(Repo.BUFFER_SMALL, "Small  ·  fastest channel change"),
+                pick(Repo.BUFFER_NORMAL, "Normal"),
+                pick(Repo.BUFFER_LARGE, "Large  ·  steadier on a weak connection"),
+            ))
+        }
+        out += Row("Video decoder", if (repo.softwareVideo) "Software" else "Hardware", "Hardware uses the device's video chip and is right for almost every device. Choose Software only if the picture is black, green or broken up while the sound is fine: it is slower and may not keep up with HD or 4K.") {
+            repo.softwareVideo = !repo.softwareVideo; build()
+        }
+        out += Row("Picture size", Choices.picture(repo.picture), "How the picture is fitted to the screen. It can also be changed while watching: press MENU, then Picture size.") {
+            Choices.choosePicture(this) { build() }
+        }
+        out += Row("Audio language", Choices.language(repo.audioLanguage, "Provider's choice"), "When a channel or title has sound in several languages, this one is played. Without it, or when it is not offered, the first sound track is used.") {
+            chooseLanguage("Audio language", "Provider's choice", repo.audioLanguage) { repo.audioLanguage = it }
+        }
+        out += Row("Subtitles", Choices.language(repo.subtitleLanguage, "Off"), "Subtitles in this language are shown whenever a channel or title has them. They can still be switched while watching: press MENU, then Subtitles.") {
+            chooseLanguage("Subtitles", "Off", repo.subtitleLanguage) { repo.subtitleLanguage = it }
         }
         out += Row("Video player", if (repo.externalPlayer) "Another app" else "Built-in", "Choose Another app to send every channel and title to a player you have installed, such as VLC or MX Player.") {
             repo.externalPlayer = !repo.externalPlayer; build()
@@ -145,6 +170,8 @@ class SettingsActivity : ComponentActivity() {
             repo.time24 = !repo.time24; build()
         }
         out += Row("Guide time shift", (if (shift >= 0) "+" else "") + shift + " h", "If every programme in the guide is early or late by the same number of hours, correct it here.") { chooseShift() }
+        out += Row("Connection")
+        out += Row("User-Agent", Choices.userAgent(repo.userAgent), "The player name this app gives your provider's server, for lists and for streams. Leave it on Standard unless your provider asks for a particular player or refuses to connect.\n\nNow sending: ${repo.userAgent}") { chooseUserAgent() }
         out += Row("Parental control")
         val lockHelp = "Hold OK or press MENU on a category in Live TV, Movies or Series to lock it. Locked categories stay out of lists and search until the PIN is entered."
         if (!repo.hasPin) {
@@ -196,6 +223,28 @@ class SettingsActivity : ComponentActivity() {
         rows = out
         adapter.notifyDataSetChanged()
         explain(list.selectedPosition)
+    }
+
+    private fun chooseLanguage(title: String, none: String, current: String, save: (String) -> Unit) {
+        val options = ArrayList<Option>()
+        options += Option(none, checked = current.isEmpty()) { save(""); build() }
+        Choices.LANGUAGES.mapTo(options) { (name, code) -> Option(name, checked = code == current) { save(code); build() } }
+        panel(title, options)
+    }
+
+    private fun chooseUserAgent() {
+        val current = repo.userAgent
+        val options = ArrayList<Option>()
+        Choices.USER_AGENTS.mapTo(options) { (name, value) ->
+            Option("$name  ·  $value", checked = value == current) { repo.userAgent = value; build() }
+        }
+        val custom = Choices.USER_AGENTS.none { it.second == current }
+        options += Option(if (custom) "Custom  ·  $current" else "Custom…", checked = custom) {
+            askText("User-Agent", "Player name", if (custom) current else "", "Type the name exactly as your provider gave it. Leave it empty to go back to Standard.", allowEmpty = true) {
+                repo.userAgent = it; build()
+            }
+        }
+        panel("User-Agent", options)
     }
 
     private fun chooseShift() {

@@ -23,6 +23,10 @@ class XtreamException(message: String, val badCredentials: Boolean = false) : IO
  * and an optional action. All functions block; call them from a background dispatcher.
  */
 class XtreamApi(private val http: OkHttpClient) {
+    /** The name given to the provider's server on every API call. The player sends the same one. */
+    @Volatile
+    var userAgent: String = DEFAULT_USER_AGENT
+
 
     // ------------------------------------------------------------------ login
     fun login(rawUrl: String, username: String, password: String): Account {
@@ -220,7 +224,7 @@ class XtreamApi(private val http: OkHttpClient) {
 
     private fun open(url: HttpUrl): Response {
         val req = Request.Builder().url(url)
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", userAgent)
             .header("Accept", "*/*")
             .build()
         return try {
@@ -231,8 +235,8 @@ class XtreamApi(private val http: OkHttpClient) {
     }
 
     companion object {
-        /** Sent on API calls and by the video player. Some panels reject agents they do not know. */
-        const val USER_AGENT = "IPTVSmartersPlayer"
+        /** What is sent unless the user picks another. Some panels reject agents they do not know. */
+        const val DEFAULT_USER_AGENT = "IPTVSmartersPlayer"
 
         /** Adds http:// when missing, strips a pasted player_api.php/get.php tail, ends with "/". */
         fun normalizeBaseUrl(raw: String): String? {

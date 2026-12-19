@@ -14,10 +14,13 @@ not affiliated with any IPTV provider or with any other player app.
 - **Movies and series** with resume, next-episode autoplay and search
 - **Catch-up** for channels whose provider keeps an archive
 - Handles large line-ups: lists are stored on the device and scroll without loading pauses
-- Favourites, recently watched, sorting, and hiding categories you never use
+- Favourites, recently watched, sorting, and hiding categories you never use, with search
 - Several users on one device, each with their own favourites and resume positions
 - Parental PIN to lock categories
 - Falls back between MPEG-TS and HLS by itself when a channel will not start
+- Playback settings: buffer size, hardware or software video decoding, picture size, and
+  preferred audio and subtitle languages
+- Changeable User-Agent for providers that expect a particular player name
 - Can hand playback to another player such as VLC
 - Checks for new versions and updates itself, after asking
 

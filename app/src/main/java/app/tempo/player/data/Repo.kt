@@ -37,7 +37,7 @@ sealed class SyncState {
  */
 class Repo(private val context: Context, val http: OkHttpClient, private val fixedDb: Db? = null) {
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
-    val api = XtreamApi(http)
+    val api = XtreamApi(http).also { it.userAgent = userAgent }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncLock = Mutex()
     private val pending = LinkedHashSet<Int>()
@@ -222,6 +222,46 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         get() = prefs.getBoolean("auto_refresh", true)
         set(value) = prefs.edit().putBoolean("auto_refresh", value).apply()
 
+    /** How old a list may get before it is fetched again when the app opens. */
+    var refreshHours: Int
+        get() = prefs.getInt("refresh_hours", 12).coerceAtLeast(1)
+        set(value) = prefs.edit().putInt("refresh_hours", value).apply()
+
+    /** The player name sent to the provider. Blank puts the standard one back. */
+    var userAgent: String
+        get() = prefs.getString("user_agent", null)?.takeIf { it.isNotBlank() } ?: XtreamApi.DEFAULT_USER_AGENT
+        set(value) {
+            val clean = value.filter { it >= ' ' && it.code < 127 }.trim()      // header values cannot hold line breaks
+            if (clean.isEmpty() || clean == XtreamApi.DEFAULT_USER_AGENT) prefs.edit().remove("user_agent").apply()
+            else prefs.edit().putString("user_agent", clean).apply()
+            api.userAgent = userAgent
+        }
+
+    /** [BUFFER_SMALL], [BUFFER_NORMAL] or [BUFFER_LARGE]: how much video is held before it is shown. */
+    var buffer: Int
+        get() = prefs.getInt("buffer", BUFFER_NORMAL)
+        set(value) = prefs.edit().putInt("buffer", value).apply()
+
+    /** True to use Android's own software video decoders ahead of the device's chip. */
+    var softwareVideo: Boolean
+        get() = prefs.getBoolean("software_video", false)
+        set(value) = prefs.edit().putBoolean("software_video", value).apply()
+
+    /** [PICTURE_FIT], [PICTURE_STRETCH] or [PICTURE_ZOOM]. */
+    var picture: Int
+        get() = prefs.getInt("picture", PICTURE_FIT)
+        set(value) = prefs.edit().putInt("picture", value).apply()
+
+    /** Two-letter language code, or empty to take whichever sound track the stream puts first. */
+    var audioLanguage: String
+        get() = prefs.getString("audio_lang", "") ?: ""
+        set(value) = prefs.edit().putString("audio_lang", value).apply()
+
+    /** Two-letter language code, or empty for no subtitles unless they are picked while watching. */
+    var subtitleLanguage: String
+        get() = prefs.getString("subtitle_lang", "") ?: ""
+        set(value) = prefs.edit().putString("subtitle_lang", value).apply()
+
     var autoNext: Boolean
         get() = prefs.getBoolean("auto_next", true)
         set(value) = prefs.edit().putBoolean("auto_next", value).apply()
@@ -263,7 +303,8 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
 
     fun staleKinds(): List<Int> {
         val now = System.currentTimeMillis()
-        return ALL.filter { now - lastSync(it) > REFRESH_AFTER_MS }
+        val limit = refreshHours * 60 * 60 * 1000L
+        return ALL.filter { now - lastSync(it) > limit }
     }
 
     fun needsSync(): Boolean = staleKinds().isNotEmpty()
@@ -383,7 +424,12 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
 
     companion object {
         val ALL = listOf(Kind.LIVE, Kind.MOVIE, Kind.SERIES)
-        private const val REFRESH_AFTER_MS = 12 * 60 * 60 * 1000L
+        const val BUFFER_SMALL = 0
+        const val BUFFER_NORMAL = 1
+        const val BUFFER_LARGE = 2
+        const val PICTURE_FIT = 0
+        const val PICTURE_STRETCH = 1
+        const val PICTURE_ZOOM = 2
         private const val EPG_TTL_MS = 5 * 60 * 1000L
     }
 }

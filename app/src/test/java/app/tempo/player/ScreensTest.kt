@@ -11,7 +11,9 @@ import androidx.leanback.widget.VerticalGridView
 import androidx.test.core.app.ApplicationProvider
 import app.tempo.player.data.Kind
 import app.tempo.player.data.PlayEntry
+import app.tempo.player.data.Repo
 import app.tempo.player.ui.BrowseActivity
+import app.tempo.player.ui.Choices
 import app.tempo.player.ui.EpgActivity
 import app.tempo.player.ui.HomeActivity
 import app.tempo.player.ui.LoginActivity
@@ -20,6 +22,7 @@ import app.tempo.player.ui.PlayerActivity
 import app.tempo.player.ui.Playlist
 import app.tempo.player.ui.SeriesActivity
 import app.tempo.player.ui.SettingsActivity
+import app.tempo.player.ui.chooseCategories
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -438,5 +441,130 @@ class ScreensTest {
         } finally {
             web.server.shutdown()
         }
+    }
+
+    @Test
+    fun category_chooser_search_narrows_the_list_and_the_buttons() {
+        signedIn()
+        val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        a.chooseCategories(Kind.LIVE) {}
+        val chooser = ShadowDialog.getLatestDialog()
+        val list = chooser.findViewById<VerticalGridView>(R.id.list)
+        val search = chooser.findViewById<EditText>(R.id.search)
+        val summary = chooser.findViewById<TextView>(R.id.summary)
+        val hide = chooser.findViewById<TextView>(R.id.hideAll)
+        waitFor("chooser rows") { list.adapter!!.itemCount == 2 }
+        assertEquals("All 2 shown", summary.text.toString())
+        assertEquals("Hide all", hide.text.toString())
+
+        search.setText("spo")
+        waitFor("one match") { list.adapter!!.itemCount == 1 && list.findViewHolderForAdapterPosition(0) != null }
+        assertEquals("Sports", list.findViewHolderForAdapterPosition(0)!!.itemView.findViewById<TextView>(R.id.name).text.toString())
+        assertEquals("1 found", summary.text.toString())
+        assertEquals("Hide these", hide.text.toString())
+        hide.performClick()                                         // hides only what was found
+
+        search.setText("zzz")
+        assertEquals(0, list.adapter!!.itemCount)
+        assertEquals("Nothing found", summary.text.toString())
+        search.setText("")
+        assertEquals(2, list.adapter!!.itemCount)
+        assertEquals("1 of 2 shown", summary.text.toString())
+        assertEquals("Hide all", hide.text.toString())
+        chooser.dismiss()
+        waitFor("saved") { app.repo.db.hiddenCategories(Kind.LIVE) == setOf("2") }
+    }
+
+    @Test
+    fun player_uses_the_playback_settings() {
+        signedIn()
+        app.repo.picture = Repo.PICTURE_ZOOM
+        app.repo.audioLanguage = "el"
+        app.repo.subtitleLanguage = "en"
+        app.repo.buffer = Repo.BUFFER_LARGE
+        app.repo.softwareVideo = true
+        app.repo.userAgent = "TempoPlayer"
+        val base = "http://127.0.0.1:${panel.server.port}"
+        Playlist.set(1, 0) { i -> PlayEntry("l$i", "Channel $i", "", "$base/live/demo/demo/$i.ts", "", true, 1001 + i, i + 1) }
+        val controller = Robolectric.buildActivity(PlayerActivity::class.java).setup()
+        val a = controller.get()
+        val view = a.findViewById<androidx.media3.ui.PlayerView>(R.id.player)
+        assertEquals(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM, view.resizeMode)
+        val params = view.player!!.trackSelectionParameters
+        assertEquals(listOf("el"), params.preferredAudioLanguages.toList())
+        assertEquals(listOf("en"), params.preferredTextLanguages.toList())
+        waitFor("stream asked for", 15000) { synchronized(panel.paths) { panel.agents["/live/demo/demo/0.ts"] != null } }
+        assertEquals("the stream is asked for under the chosen name", "TempoPlayer", synchronized(panel.paths) { panel.agents["/live/demo/demo/0.ts"] })
+
+        // MENU, Picture size, Fit: applied at once and remembered.
+        a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
+        a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
+        waitFor("options") { dialogTitle() == "Playback options" }
+        val options = ShadowDialog.getLatestDialog().findViewById<android.view.ViewGroup>(R.id.options)
+        val last = options.getChildAt(options.childCount - 1)
+        assertEquals("Picture size  ·  Zoom", last.findViewById<TextView>(R.id.name).text.toString())
+        last.performClick()
+        waitFor("picture menu") { dialogTitle() == "Picture size" }
+        dialogOption(0).performClick()
+        assertEquals(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT, view.resizeMode)
+        assertEquals(Repo.PICTURE_FIT, app.repo.picture)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun settings_show_and_change_the_new_options() {
+        signedIn()
+        val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        val list = a.findViewById<VerticalGridView>(R.id.list)
+        fun rowOf(title: String): Int {
+            for (i in 0 until list.adapter!!.itemCount) {
+                list.selectedPosition = i
+                waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
+                if (list.findViewHolderForAdapterPosition(i)!!.itemView.findViewById<TextView>(R.id.name).text.toString() == title) return i
+            }
+            throw AssertionError("no row called $title")
+        }
+        fun value(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.findViewById<TextView>(R.id.value).text.toString()
+        fun open(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.performClick()
+
+        assertEquals("12 hours", value("Refresh lists older than"))
+        open("Refresh lists older than")
+        dialogOption(3).performClick()                                  // 3 days
+        assertEquals(72, app.repo.refreshHours)
+        assertEquals("3 days", value("Refresh lists older than"))
+
+        assertEquals("Normal", value("Buffer"))
+        open("Buffer"); dialogOption(2).performClick()
+        assertEquals("Large", value("Buffer"))
+
+        assertEquals("Hardware", value("Video decoder"))
+        open("Video decoder")
+        assertEquals("Software", value("Video decoder"))
+
+        assertEquals("Provider's choice", value("Audio language"))
+        open("Audio language")
+        val greek = 1 + Choices.LANGUAGES.indexOfFirst { it.second == "el" }
+        dialogOption(greek).performClick()
+        assertEquals("Greek", value("Audio language"))
+        assertEquals("el", app.repo.audioLanguage)
+        assertEquals("Off", value("Subtitles"))
+
+        assertEquals("Standard", value("User-Agent"))
+        open("User-Agent"); dialogOption(2).performClick()              // VLC
+        assertEquals("VLC", value("User-Agent"))
+        open("User-Agent"); dialogOption(3).performClick()              // Custom…
+        val prompt = ShadowDialog.getLatestDialog()
+        prompt.findViewById<EditText>(R.id.field).setText("MyBox/2.0")
+        prompt.findViewById<android.view.ViewGroup>(R.id.options).getChildAt(0).performClick()
+        assertEquals("MyBox/2.0", app.repo.userAgent)
+        assertEquals("Custom", value("User-Agent"))
+
+        // Turning automatic refresh off takes the interval away with it.
+        open("Refresh when the app opens")
+        assertTrue((0 until list.adapter!!.itemCount).none {
+            list.selectedPosition = it
+            waitFor("row $it") { list.findViewHolderForAdapterPosition(it) != null }
+            list.findViewHolderForAdapterPosition(it)!!.itemView.findViewById<TextView>(R.id.name).text.toString() == "Refresh lists older than"
+        })
     }
 }

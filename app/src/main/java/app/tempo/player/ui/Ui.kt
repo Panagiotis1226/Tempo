@@ -3,14 +3,18 @@ package app.tempo.player.ui
 import android.app.Activity
 import android.app.Dialog
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -84,13 +88,21 @@ fun ComponentActivity.chooseCategories(kind: Int, onChanged: () -> Unit) {
     root.findViewById<TextView>(R.id.title).text = "$section categories"
     val list = root.findViewById<VerticalGridView>(R.id.list)
     val summary = root.findViewById<TextView>(R.id.summary)
+    val search = root.findViewById<EditText>(R.id.search)
+    val showAll = root.findViewById<TextView>(R.id.showAll)
+    val hideAll = root.findViewById<TextView>(R.id.hideAll)
     var cats: List<Category> = emptyList()
+    var listed: List<Category> = emptyList()        // what the search leaves of them
     val hidden = HashSet<String>()
     var before: Set<String> = emptySet()
 
     fun renderSummary() {
         val shown = cats.count { it.id !in hidden }
-        summary.text = if (shown == cats.size) "All ${cats.size} shown" else "$shown of ${cats.size} shown"
+        summary.text = when {
+            listed.size != cats.size -> if (listed.isEmpty()) "Nothing found" else "${listed.size} found"
+            shown == cats.size -> "All ${cats.size} shown"
+            else -> "$shown of ${cats.size} shown"
+        }
     }
 
     class Holder(v: View) : RecyclerView.ViewHolder(v) {
@@ -105,11 +117,11 @@ fun ComponentActivity.chooseCategories(kind: Int, onChanged: () -> Unit) {
     }
 
     val adapter = object : RecyclerView.Adapter<Holder>() {
-        override fun getItemCount() = cats.size
+        override fun getItemCount() = listed.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val h = Holder(layoutInflater.inflate(R.layout.row_pick, parent, false))
             h.itemView.setOnClickListener {
-                val c = cats.getOrNull(h.bindingAdapterPosition) ?: return@setOnClickListener
+                val c = listed.getOrNull(h.bindingAdapterPosition) ?: return@setOnClickListener
                 if (!hidden.remove(c.id)) hidden.add(c.id)
                 paint(h, c.id !in hidden)
                 renderSummary()
@@ -118,7 +130,7 @@ fun ComponentActivity.chooseCategories(kind: Int, onChanged: () -> Unit) {
         }
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
-            val c = cats[position]
+            val c = listed[position]
             holder.name.text = c.name
             holder.count.text = c.count.toString()
             paint(holder, c.id !in hidden)
@@ -128,13 +140,33 @@ fun ComponentActivity.chooseCategories(kind: Int, onChanged: () -> Unit) {
     list.setColumnWidth(0)
     list.itemAnimator = null
     list.adapter = adapter
-    root.findViewById<View>(R.id.showAll).setOnClickListener {
-        hidden.clear()
+    // With a search typed, the list and both buttons deal only with what was found, so
+    // "every sports category" is one search and one press.
+    fun filter() {
+        val query = search.text.toString().trim()
+        listed = if (query.isEmpty()) cats else cats.filter { it.name.contains(query, ignoreCase = true) }
+        showAll.text = if (query.isEmpty()) "Show all" else "Show these"
+        hideAll.text = if (query.isEmpty()) "Hide all" else "Hide these"
         adapter.notifyDataSetChanged()
         renderSummary()
     }
-    root.findViewById<View>(R.id.hideAll).setOnClickListener {
-        cats.mapTo(hidden) { it.id }
+    search.addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        override fun afterTextChanged(s: Editable?) = filter()
+    })
+    search.setOnEditorActionListener { v, _, _ ->
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+        if (listed.isNotEmpty()) list.requestFocus()        // straight to the results once typing is done
+        true
+    }
+    showAll.setOnClickListener {
+        listed.forEach { hidden.remove(it.id) }
+        adapter.notifyDataSetChanged()
+        renderSummary()
+    }
+    hideAll.setOnClickListener {
+        listed.mapTo(hidden) { it.id }
         adapter.notifyDataSetChanged()
         renderSummary()
     }
@@ -143,6 +175,9 @@ fun ComponentActivity.chooseCategories(kind: Int, onChanged: () -> Unit) {
         setGravity(Gravity.END)
         setLayout((380 * resources.displayMetrics.density).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
     }
+    // The keyboard stays away until the search box is chosen; otherwise it would cover the list
+    // every time the panel opens.
+    dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     dialog.setOnDismissListener {
         if (hidden == before) return@setOnDismissListener
         val save = hidden.toList()
@@ -159,27 +194,35 @@ fun ComponentActivity.chooseCategories(kind: Int, onChanged: () -> Unit) {
         // Only what the provider still lists is kept, so the saved set cannot grow without end.
         was.filterTo(hidden) { id -> all.any { it.id == id } }
         before = HashSet(hidden)
-        adapter.notifyDataSetChanged()
-        renderSummary()
+        filter()
         list.requestFocus()
     }
 }
 
-/** Asks for a numeric PIN in the side panel. [onPin] gets whatever was typed, never empty. */
-fun Activity.askPin(title: String, onPin: (String) -> Unit) {
+/**
+ * Asks for a line of text in the side panel. [onText] gets what was typed, trimmed; it is not
+ * called for an empty answer unless [allowEmpty].
+ */
+fun Activity.askText(
+    title: String, hint: String, initial: String = "", message: String? = null,
+    inputType: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+    allowEmpty: Boolean = false, onText: (String) -> Unit,
+) {
     lateinit var field: EditText
     lateinit var dialog: Dialog
     fun submit() {
-        val pin = field.text.toString().trim()
+        val text = field.text.toString().trim()
         dialog.dismiss()
-        if (pin.isNotEmpty()) onPin(pin)
+        if (text.isNotEmpty() || allowEmpty) onText(text)
     }
-    dialog = panel(title, listOf(Option("Confirm", R.drawable.ic_check) { submit() }, Option("Cancel") {}))
+    dialog = panel(title, listOf(Option("Confirm", R.drawable.ic_check) { submit() }, Option("Cancel") {}), message)
     field = dialog.findViewById<EditText>(R.id.field).apply {
         visibility = View.VISIBLE
-        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        this.inputType = inputType
         imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        hint = "PIN"
+        this.hint = hint
+        setText(initial)
+        setSelection(text.length)
         setOnEditorActionListener { _, action, _ ->
             if (action == EditorInfo.IME_ACTION_DONE) {
                 submit(); true
@@ -189,6 +232,10 @@ fun Activity.askPin(title: String, onPin: (String) -> Unit) {
     dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
     field.requestFocus()
 }
+
+/** Asks for a numeric PIN in the side panel. [onPin] gets whatever was typed, never empty. */
+fun Activity.askPin(title: String, onPin: (String) -> Unit) =
+    askText(title, "PIN", inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, onText = onPin)
 
 /** Runs [then] straight away when nothing is locked, otherwise after the right PIN. */
 fun Activity.withPin(then: () -> Unit) {

@@ -11,6 +11,9 @@ class FakePanel(private val channels: Int = 50, private val quirks: Boolean = fa
     val server = MockWebServer()
     val paths = ArrayList<String>()
 
+    /** The User-Agent each path was last asked for with. */
+    val agents = HashMap<String, String>()
+
     init {
         server.dispatcher = this
         server.start()
@@ -23,7 +26,10 @@ class FakePanel(private val channels: Int = 50, private val quirks: Boolean = fa
 
     override fun dispatch(request: RecordedRequest): MockResponse {
         val u = request.requestUrl!!
-        synchronized(paths) { paths.add(request.path ?: "") }
+        synchronized(paths) {
+            paths.add(request.path ?: "")
+            agents[u.encodedPath] = request.getHeader("User-Agent") ?: ""
+        }
         if (u.encodedPath == "/old/player_api.php") {
             return MockResponse().setResponseCode(302)
                 .setHeader("Location", "http://127.0.0.1:${server.port}/player_api.php?${u.encodedQuery}")

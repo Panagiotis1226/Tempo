@@ -351,4 +351,40 @@ class DataTest {
         assertNull(r.account)
         assertTrue(r.accounts.isEmpty())
     }
+
+    @Test
+    fun user_agent_can_be_changed_and_put_back() = runBlocking {
+        val p = panel()
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        assertEquals(XtreamApi.DEFAULT_USER_AGENT, p.agents["/player_api.php"])
+        r.userAgent = "  VLC/3.0.21 LibVLC/3.0.21\n"
+        assertEquals("VLC/3.0.21 LibVLC/3.0.21", r.userAgent)
+        r.sync(listOf(Kind.LIVE))
+        assertEquals("VLC/3.0.21 LibVLC/3.0.21", p.agents["/player_api.php"])
+        assertEquals("the choice is kept for the next start", "VLC/3.0.21 LibVLC/3.0.21", repo().userAgent)
+        r.userAgent = "   "
+        assertEquals(XtreamApi.DEFAULT_USER_AGENT, r.userAgent)
+        r.sync(listOf(Kind.LIVE))
+        assertEquals(XtreamApi.DEFAULT_USER_AGENT, p.agents["/player_api.php"])
+    }
+
+    @Test
+    fun refresh_interval_decides_which_lists_are_old() = runBlocking {
+        val p = panel()
+        val r = repo()
+        val a = r.login(p.url, "demo", "demo")
+        r.sync()
+        assertTrue(r.staleKinds().isEmpty())
+        val prefs = ApplicationProvider.getApplicationContext<android.content.Context>().getSharedPreferences("account", 0)
+        val hour = 60 * 60 * 1000L
+        prefs.edit().putLong("synced_${a.id}_${Kind.LIVE}", System.currentTimeMillis() - 7 * hour)
+            .putLong("synced_${a.id}_${Kind.MOVIE}", System.currentTimeMillis() - 30 * hour).commit()
+        assertEquals(12, r.refreshHours)
+        assertEquals(listOf(Kind.MOVIE), r.staleKinds())
+        r.refreshHours = 6
+        assertEquals(listOf(Kind.LIVE, Kind.MOVIE), r.staleKinds())
+        r.refreshHours = 72
+        assertTrue(r.staleKinds().isEmpty())
+    }
 }

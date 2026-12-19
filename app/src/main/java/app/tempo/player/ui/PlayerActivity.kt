@@ -32,17 +32,21 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
 import androidx.recyclerview.widget.RecyclerView
 import app.tempo.player.R
 import app.tempo.player.data.Kind
 import app.tempo.player.data.PlayEntry
+import app.tempo.player.data.Repo
 import app.tempo.player.data.XtreamApi
 import app.tempo.player.repo
 import coil.dispose
@@ -121,6 +125,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             }
         })
         playerView.controllerAutoShow = false
+        applyPicture()
         val pattern = if (repo.time24) "HH:mm" else "h:mm a"
         findViewById<TextClock>(R.id.clock).apply { format12Hour = pattern; format24Hour = pattern }
         playerView.requestFocus()
@@ -157,7 +162,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
 
     private fun buildPlayer(): ExoPlayer {
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(XtreamApi.USER_AGENT)
+            .setUserAgent(repo.userAgent)
             .setAllowCrossProtocolRedirects(true)   // panels bounce streams to load balancers
             .setConnectTimeoutMs(12_000)
             .setReadTimeoutMs(15_000)
@@ -167,15 +172,35 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                     DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
             )
             .setConstantBitrateSeekingEnabled(true)
+        val software = repo.softwareVideo
+        // For boxes whose video chip shows a black or broken picture: Android's own software
+        // decoders are tried before the chip's. Sound is not affected.
+        val codecs = MediaCodecSelector { mime, secure, tunneling ->
+            val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
+            if (software && MimeTypes.isVideo(mime)) all.sortedBy { if (it.softwareOnly) 0 else 1 } else all
+        }
         val renderers = DefaultRenderersFactory(this)
             // Hardware decoders first; the bundled software audio decoders only when the box has none.
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setMediaCodecSelector(codecs)
             .setEnableDecoderFallback(true)
+        // min and max held, then how much is needed to start, and to start again after a stall.
+        // A small start threshold changes channel fastest; a large one rides out a weak connection.
+        val (min, max, start, restart) = when (repo.buffer) {
+            Repo.BUFFER_SMALL -> listOf(8_000, 30_000, 500, 1_500)
+            Repo.BUFFER_LARGE -> listOf(30_000, 60_000, 5_000, 10_000)
+            else -> listOf(15_000, 50_000, 1_000, 2_500)
+        }
         val loadControl = DefaultLoadControl.Builder()
-            // Start after 1 s of video instead of waiting for a deep buffer: faster channel changes.
-            .setBufferDurationsMs(15_000, 50_000, 1_000, 2_500)
+            .setBufferDurationsMs(min, max, start, restart)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
+        val tracks = DefaultTrackSelector(this).apply {
+            parameters = buildUponParameters()
+                .setPreferredAudioLanguage(repo.audioLanguage.ifEmpty { null })
+                .setPreferredTextLanguage(repo.subtitleLanguage.ifEmpty { null })
+                .build()
+        }
         val errors = object : DefaultLoadErrorHandlingPolicy() {
             override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
                 val e = loadErrorInfo.exception
@@ -191,6 +216,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                 DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http), extractors).setLoadErrorHandlingPolicy(errors)
             )
             .setLoadControl(loadControl)
+            .setTrackSelector(tracks)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setSeekForwardIncrementMs(30_000)
             .setSeekBackIncrementMs(10_000)
@@ -384,6 +410,14 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         handler.postDelayed(hideFlash, 2_500)
     }
 
+    private fun applyPicture() {
+        playerView.resizeMode = when (repo.picture) {
+            Repo.PICTURE_STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            Repo.PICTURE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+    }
+
     private fun showTrackMenu() {
         val p = player ?: return
         fun pick(label: String, type: Int) = Option(label) {
@@ -396,6 +430,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         }
         options += pick("Audio track", C.TRACK_TYPE_AUDIO)
         options += pick("Subtitles", C.TRACK_TYPE_TEXT)
+        options += Option("Picture size  ·  " + Choices.picture(repo.picture)) { Choices.choosePicture(this) { applyPicture() } }
         panel("Playback options", options)
     }
 

@@ -19,6 +19,7 @@ class LoginActivity : ComponentActivity() {
     private lateinit var error: TextView
     private lateinit var progress: View
     private lateinit var signIn: View
+    private var editing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,7 +32,14 @@ class LoginActivity : ComponentActivity() {
         signIn = findViewById(R.id.signIn)
 
         val adding = intent.getBooleanExtra(ADD, false)
+        editing = intent.getBooleanExtra(EDIT, false) && repo.account != null
         if (adding) findViewById<TextView>(R.id.heading)?.text = "Add a user"
+        if (editing) {
+            findViewById<TextView>(R.id.heading)?.text = "Edit user"
+            findViewById<TextView>(R.id.intro)?.text = "Change the server address, username or password your provider gave you. " +
+                "The new details are checked before they are saved, and your favourites, resume positions and locks are kept."
+            (signIn as TextView).text = "Save"
+        }
         if (!adding) repo.account?.let {
             url.setText(it.baseUrl)
             user.setText(it.username)
@@ -59,7 +67,11 @@ class LoginActivity : ComponentActivity() {
         signIn.isEnabled = false
         lifecycleScope.launch {
             try {
-                repo.login(u, n, p)
+                if (editing) {
+                    // The same user with new details: nothing stored for it is lost.
+                    repo.editAccount(u, n, p)
+                    toast("Saved")
+                } else repo.login(u, n, p)
                 repo.startSync(repo.staleKinds())
                 startActivity(
                     Intent(this@LoginActivity, HomeActivity::class.java)
@@ -67,7 +79,7 @@ class LoginActivity : ComponentActivity() {
                 )
                 finish()
             } catch (e: Exception) {
-                error.text = e.message ?: "Sign-in failed"
+                error.text = (e.message ?: "Sign-in failed") + if (editing) "\nNothing was changed." else ""
                 progress.visibility = View.GONE
                 signIn.isEnabled = true
             }
@@ -77,5 +89,8 @@ class LoginActivity : ComponentActivity() {
     companion object {
         /** Set when another user is being added, so the form starts empty. */
         const val ADD = "add"
+
+        /** Set to change the details of the user that is signed in, rather than sign in as another. */
+        const val EDIT = "edit"
     }
 }

@@ -149,6 +149,29 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         a
     }
 
+    /**
+     * Changes the sign-in details of the current profile where it stands: a new server address,
+     * username or password. The profile keeps its number, and with it its favourites, resume
+     * positions, locks and hidden categories. The new details are tried on the provider first, and
+     * nothing is changed when they are refused.
+     * @return true when the server or the username changed, so the lists have to be fetched again
+     */
+    suspend fun editAccount(url: String, username: String, password: String): Boolean = withContext(Dispatchers.IO) {
+        val current = account ?: throw XtreamException("No user is signed in")
+        val fresh = api.login(url, username, password)
+        if (accounts.any { it.id != current.id && it.baseUrl == fresh.baseUrl && it.username == fresh.username }) {
+            throw XtreamException("That server and username are already saved as another user")
+        }
+        val a = fresh.copy(id = current.id)
+        val moved = a.baseUrl != current.baseUrl || a.username != current.username
+        accounts = accounts.map { if (it.id == a.id) a else it }
+        saveAccounts(accounts, a.id)
+        // Lists from the old address stay on screen until the new ones land, but count as never fetched.
+        if (moved) prefs.edit().apply { for (k in ALL) { remove(syncKey(a.id, k)); remove(errorKey(a.id, k)) } }.apply()
+        select(a)
+        moved
+    }
+
     fun switchTo(id: Int) {
         val a = accounts.firstOrNull { it.id == id } ?: return
         prefs.edit().putInt("current", id).apply()

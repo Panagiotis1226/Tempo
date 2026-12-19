@@ -278,6 +278,9 @@ class SettingsActivity : ComponentActivity() {
             val expiry = if (a.expDate > 0) DateFormat.getDateInstance(DateFormat.LONG).format(Date(a.expDate * 1000)) else "Never"
             out += Row("Subscription", a.status, "User: ${a.username}\nServer: ${a.baseUrl.trimEnd('/')}\nExpires: $expiry\n" +
                 "Screens at once: ${if (a.maxConnections > 0) a.maxConnections.toString() else "not stated"}") {}
+            out += Row("Edit this user", "", "Change the server address, username or password of ${a.username} without removing it, for when your provider gives you a new link or a new password. Favourites, resume positions, locks and hidden categories are kept. The new details are checked with the provider before they are saved.") {
+                startActivity(Intent(this, LoginActivity::class.java).putExtra(LoginActivity.EDIT, true))
+            }
             out += Row("Remove this user", "", "Signs ${a.username} out of this device and deletes its favourites, resume positions and locks here.") { confirmRemove(a.username) }
         }
         val updater = updater

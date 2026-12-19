@@ -7,7 +7,7 @@
             android:src="@drawable/ic_mark" />
         <TextView android:id="@+id/heading" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:fontFamily="sans-serif-medium"
             android:text="@string/app_name" android:textColor="@color/text" android:textSize="30sp" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:lineSpacingExtra="4dp"
+        <TextView android:id="@+id/intro" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:lineSpacingExtra="4dp"
             android:text="Sign in with the details from your TV provider: a server address, a username and a password. They are usually in the welcome email."
             android:textColor="@color/text_dim" android:textSize="15sp" />
     </LinearLayout>

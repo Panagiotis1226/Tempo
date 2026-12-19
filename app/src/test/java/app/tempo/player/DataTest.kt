@@ -660,6 +660,65 @@ class DataTest {
     }
 
     @Test
+    fun a_user_can_be_edited_without_losing_what_is_stored_for_it() = runBlocking {
+        val p = panel()
+        val r = repo()
+        r.retryPauses = longArrayOf(20, 20)
+        val first = r.login(p.url, "demo", "demo")
+        r.sync()
+        r.db.setFav(Kind.LIVE, 1003, true)
+        r.db.saveProgress("m501", 600_000, 5_400_000)
+
+        // The provider issues a new password. A wrong one is refused and nothing changes.
+        p.password = "s3cret"
+        try {
+            r.editAccount(p.url, "demo", "wrong"); fail("a wrong password was accepted")
+        } catch (e: XtreamException) {
+            assertEquals("demo", r.account!!.password)
+        }
+        // The right one is saved on the same user: one profile, same number, nothing lost, lists still current.
+        assertFalse(r.editAccount(p.url, "demo", "s3cret"))
+        assertEquals(1, r.accounts.size)
+        assertEquals(first.id, r.account!!.id)
+        assertEquals("s3cret", r.account!!.password)
+        assertEquals(1, r.db.favCount(Kind.LIVE))
+        assertNotNull(r.db.progress("m501"))
+        assertTrue(r.staleKinds().isEmpty())
+        assertTrue(XtreamApi.liveUrl(r.account!!, 1003, "ts").contains("/demo/s3cret/"))
+        assertEquals("s3cret", repo().account!!.password)           // and it is what a restart reads back
+
+        // The provider moves to a new address with a new username: same user again, lists fetched afresh.
+        val moved = FakePanel(channels = 30)
+        try {
+            moved.username = "newname"
+            assertTrue(r.editAccount(moved.url, "newname", "demo"))
+            assertEquals(1, r.accounts.size)
+            assertEquals(first.id, r.account!!.id)
+            assertEquals("newname", r.account!!.username)
+            assertTrue(r.account!!.baseUrl.contains(":${moved.server.port}"))
+            assertEquals(Repo.ALL, r.staleKinds())
+            assertEquals(50, r.db.count(Kind.LIVE))                 // the old list shows until the new one lands
+            r.sync()
+            assertEquals(SyncState.Idle, r.sync.value)
+            assertEquals(30, r.db.count(Kind.LIVE))
+            assertEquals(1, r.db.favCount(Kind.LIVE))
+
+            // It cannot be turned into a copy of another saved user.
+            val second = r.login(p.url, "demo", "s3cret")
+            assertEquals(2, r.accounts.size)
+            try {
+                r.editAccount(moved.url, "newname", "demo"); fail("two users with the same sign-in")
+            } catch (e: XtreamException) {
+                assertTrue(e.message!!.contains("already saved"))
+            }
+            assertEquals(second.id, r.account!!.id)
+            assertEquals("demo", r.account!!.username)
+        } finally {
+            moved.server.shutdown()
+        }
+    }
+
+    @Test
     fun user_agent_can_be_changed_and_put_back() = runBlocking {
         val p = panel()
         val r = repo()

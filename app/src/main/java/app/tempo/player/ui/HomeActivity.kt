@@ -285,6 +285,8 @@ class HomeActivity : ComponentActivity() {
             }
         } + Option("Add a user", R.drawable.ic_add) {
             startActivity(Intent(this, LoginActivity::class.java).putExtra(LoginActivity.ADD, true))
+        } + Option("Edit this user", R.drawable.ic_edit) {
+            startActivity(Intent(this, LoginActivity::class.java).putExtra(LoginActivity.EDIT, true))
         }
         panel(getString(R.string.users), options, "Each user keeps their own favourites, resume positions and locks.")
     }

@@ -15,6 +15,10 @@ class FakePanel(private val channels: Int = 50, private val quirks: Boolean = fa
     @Volatile
     var longGuide = false
 
+    /** The sign-in the panel accepts; a provider can change either. */
+    @Volatile var username = "demo"
+    @Volatile var password = "demo"
+
     /** How many more times an action is answered with HTTP 500; -1 for every time. */
     val failing = HashMap<String, Int>()
 
@@ -49,7 +53,7 @@ class FakePanel(private val channels: Int = 50, private val quirks: Boolean = fa
         }
         synchronized(streams) { streams[u.encodedPath] }?.let { return MockResponse().setBody(it) }
         if (u.encodedPath != "/player_api.php") return MockResponse().setResponseCode(404)
-        val ok = u.queryParameter("username") == "demo" && u.queryParameter("password") == "demo"
+        val ok = u.queryParameter("username") == username && u.queryParameter("password") == password
         val action = u.queryParameter("action")
         if (!ok) return json("""{"user_info":{"auth":0}}""")
         synchronized(failing) {

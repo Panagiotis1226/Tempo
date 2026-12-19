@@ -1010,6 +1010,60 @@ class ScreensTest {
     }
 
     @Test
+    fun the_signed_in_user_can_be_edited_from_settings() {
+        signedIn()
+        val repo = app.repo
+        val id = repo.account!!.id
+        repo.db.setFav(Kind.LIVE, 1003, true)
+
+        // Settings has the entry, and it opens the form for this user.
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        val list = settings.findViewById<VerticalGridView>(R.id.list)
+        var row = -1
+        for (i in 0 until list.adapter!!.itemCount) {
+            list.selectedPosition = i
+            waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
+            if (list.findViewHolderForAdapterPosition(i)!!.itemView.findViewById<TextView>(R.id.name).text.toString() == "Edit this user") row = i
+        }
+        assertTrue("no Edit this user row", row >= 0)
+        list.selectedPosition = row
+        waitFor("the row") { list.findViewHolderForAdapterPosition(row) != null }
+        list.findViewHolderForAdapterPosition(row)!!.itemView.performClick()
+        val opened = shadowOf(app).nextStartedActivity
+        assertEquals(LoginActivity::class.java.name, opened.component?.className)
+        assertTrue(opened.getBooleanExtra(LoginActivity.EDIT, false))
+
+        // The form starts with what is saved.
+        val a = Robolectric.buildActivity(LoginActivity::class.java, opened).setup().get()
+        val pass = a.findViewById<EditText>(R.id.pass)
+        val save = a.findViewById<TextView>(R.id.signIn)
+        val error = a.findViewById<TextView>(R.id.error)
+        assertEquals("Edit user", a.findViewById<TextView>(R.id.heading).text.toString())
+        assertEquals("Save", save.text.toString())
+        assertEquals(repo.account!!.baseUrl, a.findViewById<EditText>(R.id.url).text.toString())
+        assertEquals("demo", a.findViewById<EditText>(R.id.user).text.toString())
+        assertEquals("demo", pass.text.toString())
+
+        // The provider has changed the password. A mistyped one is refused and nothing is touched.
+        panel.password = "s3cret"
+        pass.setText("s3cet")
+        save.performClick()
+        waitFor("the refusal") { error.text.contains("Nothing was changed") }
+        assertEquals("demo", repo.account!!.password)
+        assertTrue(save.isEnabled)
+
+        // The right one is saved, and the app carries on as the same user.
+        pass.setText("s3cret")
+        save.performClick()
+        waitFor("Home to open") { nextActivity() == HomeActivity::class.java.name }
+        assertEquals("s3cret", repo.account!!.password)
+        assertEquals(id, repo.account!!.id)
+        assertEquals(1, repo.accounts.size)
+        assertEquals(1, repo.db.favCount(Kind.LIVE))
+        assertEquals(50, repo.db.count(Kind.LIVE))
+    }
+
+    @Test
     fun settings_say_which_list_could_not_be_refreshed() {
         signedIn()
         app.repo.retryPauses = longArrayOf(20, 20)

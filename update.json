@@ -1,11 +1,10 @@
 {
-  "versionCode": 12,
-  "versionName": "2.0",
+  "versionCode": 13,
+  "versionName": "2.0.1",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "bdc3df874a74856531b4efd5ffa96804df5dca3b96114b475222a96f32cf002b",
+  "sha256": "86933a77617f1cf91594f126de66ccfa211ee8feb0fd127a339cdb1a0cf82846",
   "notes": [
-    "Refresh: a list the provider refuses is tried again, and Settings now says which list failed and why instead of keeping quiet",
-    "Settings shows Downloading or Waiting on each list while a refresh runs",
-    "Storage: the cache can clear itself, every few days or when it passes a size you choose"
+    "New starting settings, used until you choose your own: 12-hour clock, lists refreshed every 6 hours, cache cleared every 3 days",
+    "Anything you have already set in Settings stays as you set it"
   ]
 }

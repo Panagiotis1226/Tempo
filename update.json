@@ -1,10 +1,10 @@
 {
-  "versionCode": 14,
-  "versionName": "2.0.2",
+  "versionCode": 15,
+  "versionName": "2.0.3",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "79b4a334c3d28310de3bdd7829fe05b1091949585b7924325c12d928334a2253",
+  "sha256": "c0ad1fe607559db7c27c658c8a929eea47dbd219b6703ca37c09dcd38b21ad6a",
   "notes": [
-    "Edit a saved user: change the server address, username or password without removing it (Settings, Account, Edit this user)",
-    "Favourites, resume positions, locks and hidden categories are kept when you do"
+    "Users list: each user has an X beside it to remove that user (press RIGHT on the user, then OK)",
+    "Edit a saved user: change the server address, username or password without removing it"
   ]
 }

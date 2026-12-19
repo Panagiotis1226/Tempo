@@ -98,6 +98,15 @@ data class SeriesDetail(
     val seasons: Map<Int, List<Episode>>,   // sorted by season number
 )
 
+/**
+ * Where a series was left. [done] means [episode] was watched to the end, and [wasLast] that no
+ * episode came after it then (one may have been added since).
+ */
+class LastEpisode(val episode: String, val label: String, val done: Boolean, val wasLast: Boolean = false) {
+    /** "S2 E5" out of "S2 E5  ·  The Return". */
+    val short: String get() = label.substringBefore("  ·  ")
+}
+
 /** Something the player can play. */
 data class PlayEntry(
     val key: String,          // resume-position key, e.g. "m501" or "e9001"
@@ -106,6 +115,9 @@ data class PlayEntry(
     val url: String,
     val icon: String,
     val live: Boolean,
-    val streamId: Int,
+    val streamId: Int,        // the channel or movie; for an episode, the series it belongs to
     val number: Int = 0,
-)
+) {
+    /** The episode id when this is an episode of a series, otherwise null. */
+    val episodeId: String? get() = if (!live && streamId > 0 && key.startsWith("e")) key.substring(1) else null
+}

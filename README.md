@@ -37,6 +37,8 @@ not affiliated with any IPTV provider or with any other player app.
 - Checks for new versions and updates itself, after asking
 - Clear cache in Settings, for stored logos, posters and update files
 - Items can be removed from Continue watching: hold OK on one
+- A series under Continue watching goes straight back to the episode it was left on, or the next one if that was finished
+- **Next episode** button in the playback controls and in the MENU options; it carries on into the next season
 - Exit on the Home screen (or BACK there) closes the app completely, leaving no stream open
 
 ## Install

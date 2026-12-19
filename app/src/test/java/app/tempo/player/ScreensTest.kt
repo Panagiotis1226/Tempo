@@ -29,6 +29,7 @@ import app.tempo.player.ui.chooseCategories
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -209,8 +210,168 @@ class ScreensTest {
         waitFor("rows laid out again") { episodes.findViewHolderForAdapterPosition(1) != null }
         episodes.findViewHolderForAdapterPosition(1)!!.itemView.performClick()
         assertEquals(PlayerActivity::class.java.name, nextActivity())
-        assertEquals(2, Playlist.size)
+        assertEquals(3, Playlist.size)      // both seasons, so the player can go on into the next
+        assertEquals(1, Playlist.index)
         assertTrue(Playlist.current().url.endsWith("/series/demo/demo/9002.mp4"))
+    }
+
+    @Test
+    fun series_screen_opens_on_the_episode_that_was_left() {
+        signedIn()
+        app.repo.db.setLastEpisode(900, "9003", "S2 E1  ·  Ep 1")
+        val intent = Intent(app, SeriesActivity::class.java).putExtra(SeriesActivity.ID, 900)
+        val a = Robolectric.buildActivity(SeriesActivity::class.java, intent).setup().get()
+        val seasons = a.findViewById<VerticalGridView>(R.id.seasons)
+        val episodes = a.findViewById<VerticalGridView>(R.id.episodes)
+        // Season 2 is shown, with its one episode marked as the one to carry on with.
+        waitFor("season 2 shown") { seasons.adapter!!.itemCount == 2 && episodes.adapter!!.itemCount == 1 }
+        waitFor("rows laid out") { episodes.findViewHolderForAdapterPosition(0) != null && seasons.findViewHolderForAdapterPosition(1) != null }
+        waitFor("season marked") { seasons.findViewHolderForAdapterPosition(1)!!.itemView.isActivated }
+        val row = episodes.findViewHolderForAdapterPosition(0)!!.itemView
+        assertTrue(row.isActivated)
+        assertEquals("Continue", row.findViewById<TextView>(R.id.duration).text.toString())
+        // Playing from here hands the player every season, placed on this episode.
+        row.performClick()
+        assertEquals(PlayerActivity::class.java.name, nextActivity())
+        assertEquals(3, Playlist.size)
+        assertEquals(2, Playlist.index)
+        assertEquals("9003", Playlist.current().episodeId)
+    }
+
+    @Test
+    fun home_carries_on_with_the_episode_a_series_was_left_on() {
+        signedIn()
+        val db = app.repo.db
+        db.touchRecent(Kind.SERIES, 900)
+        db.setLastEpisode(900, "9002", "S1 E2  ·  Ep 2")
+        db.saveProgress("e9002", 900_000, 2_700_000)
+        fun home(): Pair<HomeActivity, HorizontalGridView> {
+            val a = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+            val row = a.findViewById<HorizontalGridView>(R.id.recent)
+            waitFor("the series card") { row.adapter!!.itemCount == 1 && row.findViewHolderForAdapterPosition(0) != null }
+            return a to row
+        }
+        fun card(row: HorizontalGridView) = row.findViewHolderForAdapterPosition(0)!!.itemView
+        fun tag(row: HorizontalGridView) = card(row).findViewById<TextView>(R.id.tag).text.toString()
+        fun option(i: Int) = dialogOption(i).findViewById<TextView>(R.id.name).text.toString()
+        fun started(): String? {
+            var name: String? = null
+            waitFor("a screen to open") { nextActivity()?.also { name = it } != null }
+            return name
+        }
+
+        // Part-way through S1 E2: the card says so, shows how far, and OK goes straight back into it.
+        var (a, row) = home()
+        assertEquals("Continue  ·  S1 E2", tag(row))
+        val bar = card(row).findViewById<android.widget.ProgressBar>(R.id.progress)
+        assertEquals(View.VISIBLE, bar.visibility)
+        assertEquals(33, bar.progress)
+        card(row).performClick()
+        assertEquals(PlayerActivity::class.java.name, started())
+        assertEquals(3, Playlist.size)                 // every season, so "next" can go on
+        assertEquals(1, Playlist.index)
+        assertEquals("9002", Playlist.current().episodeId)
+        assertEquals(900, Playlist.current().streamId)
+
+        // The menu still reaches the episode list.
+        assertTrue(card(row).performLongClick())
+        assertEquals("Test Show", dialogTitle())
+        assertEquals(listOf("Continue watching", "All episodes", "Remove from Continue watching"), (0..2).map { option(it) })
+        dialogOption(1).performClick()
+        assertEquals(SeriesActivity::class.java.name, started())
+
+        // Watched to the end: the next episode is the one that opens, here the first of season 2.
+        db.markEpisodeDone(900, "9002")
+        home().also { a = it.first; row = it.second }
+        assertEquals("Next after S1 E2", tag(row))
+        assertEquals(View.GONE, card(row).findViewById<View>(R.id.progress).visibility)
+        card(row).performClick()
+        assertEquals(PlayerActivity::class.java.name, started())
+        assertEquals("9003", Playlist.current().episodeId)
+
+        // The last episode there is, watched to the end: the episode list opens.
+        db.setLastEpisode(900, "9003", "S2 E1  ·  Ep 1")
+        db.markEpisodeDone(900, "9003", wasLast = true)
+        home().also { a = it.first; row = it.second }
+        assertEquals("Watched to S2 E1", tag(row))
+        card(row).performClick()
+        val opened = shadowOf(app).let { s -> waitFor("the series screen") { s.peekNextStartedActivity() != null }; s.nextStartedActivity }
+        assertEquals(SeriesActivity::class.java.name, opened.component?.className)
+        assertEquals(900, opened.getIntExtra(SeriesActivity.ID, -1))
+        assertNotNull(a)
+    }
+
+    @Test
+    fun player_has_next_episode_and_notes_where_the_series_is() {
+        signedIn()
+        val repo = app.repo
+        val db = repo.db
+        val account = repo.account!!
+        val episodes = runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { repo.api.seriesDetail(account, 900) } }.seasons.values.flatten()
+        Playlist.episodes(account, 900, "Test Show", "", episodes, 0)
+        val controller = Robolectric.buildActivity(PlayerActivity::class.java).setup()
+        val a = controller.get()
+        val view = a.findViewById<androidx.media3.ui.PlayerView>(R.id.player)
+        val next = a.findViewById<View>(androidx.media3.ui.R.id.exo_next)
+        fun key(code: Int) {
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        }
+        fun options(): List<String> {
+            key(KeyEvent.KEYCODE_MENU)
+            waitFor("playback options") { dialogTitle() == "Playback options" }
+            val box = ShadowDialog.getLatestDialog().findViewById<android.view.ViewGroup>(R.id.options)
+            return (0 until box.childCount).map { box.getChildAt(it).findViewById<TextView>(R.id.name).text.toString() }
+        }
+        fun pick(name: String) {
+            val box = ShadowDialog.getLatestDialog().findViewById<android.view.ViewGroup>(R.id.options)
+            (0 until box.childCount).map { box.getChildAt(it) }.first { it.findViewById<TextView>(R.id.name).text.toString() == name }.performClick()
+        }
+
+        // Starting an episode notes it as where the series is.
+        assertEquals("9001", db.lastEpisode(900)!!.episode)
+        assertFalse(db.lastEpisode(900)!!.done)
+
+        // The controls have a working next button.
+        view.showController()
+        waitFor("next button ready") { next.visibility == View.VISIBLE && next.isEnabled }
+        next.performClick()
+        waitFor("episode 2") { Playlist.index == 1 }
+        assertEquals("9002", db.lastEpisode(900)!!.episode)
+        assertEquals("S1 E2  ·  Ep 2", db.lastEpisode(900)!!.label)
+
+        // The options offer both directions, by name.
+        val list = options()
+        assertTrue(list.toString(), "Next episode  ·  S2 E1  ·  Ep 1" in list)
+        assertTrue(list.toString(), "Previous episode  ·  S1 E1  ·  Ep 1" in list)
+        pick("Next episode  ·  S2 E1  ·  Ep 1")
+        waitFor("episode 3") { Playlist.index == 2 }
+        assertEquals("9003", db.lastEpisode(900)!!.episode)
+
+        // On the last episode there is nothing to go on to, and nothing wraps round to the start.
+        view.showController()
+        waitFor("next button off") { !next.isEnabled }
+        key(KeyEvent.KEYCODE_MEDIA_NEXT)
+        assertEquals(2, Playlist.index)
+        val atEnd = options()
+        assertTrue(atEnd.toString(), atEnd.none { it.startsWith("Next episode") })
+        pick("Previous episode  ·  S1 E2  ·  Ep 2")
+        waitFor("back to episode 2") { Playlist.index == 1 }
+        key(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        assertEquals(0, Playlist.index)
+        key(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        assertEquals(0, Playlist.index)
+        controller.pause().stop().destroy()
+
+        // A single movie has no next button at all.
+        Playlist.set(1, 0) { PlayEntry("m501", "Test Movie", "", "http://${panel.url}/movie/demo/demo/501.mkv", "", false, 501, 0) }
+        val movie = Robolectric.buildActivity(PlayerActivity::class.java).setup()
+        val m = movie.get()
+        m.findViewById<androidx.media3.ui.PlayerView>(R.id.player).showController()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
+        assertTrue(m.findViewById<View>(androidx.media3.ui.R.id.exo_next).visibility != View.VISIBLE)
+        assertNull(db.lastEpisode(501))
+        movie.pause().stop().destroy()
     }
 
     @Test

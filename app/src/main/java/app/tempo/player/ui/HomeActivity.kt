@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.RecyclerView
 import app.tempo.player.R
 import app.tempo.player.data.Item
 import app.tempo.player.data.Kind
+import app.tempo.player.data.LastEpisode
 import app.tempo.player.data.PlayEntry
 import app.tempo.player.data.SyncState
 import app.tempo.player.data.XtreamApi
@@ -34,8 +35,13 @@ import java.text.DateFormat
 import java.util.Date
 
 class HomeActivity : ComponentActivity() {
-    /** A channel watched lately, or a movie that was started; [percent] is only set for movies. */
-    private class Recent(val item: Item, val percent: Int?)
+    /**
+     * A channel watched lately, a movie that was started, or a series with the episode it was
+     * left on. [percent] is how far through the movie or that episode is.
+     */
+    private class Recent(val item: Item, val percent: Int?, val last: LastEpisode? = null)
+
+    private var resuming = false     // a series is being looked up to carry on with
 
     private lateinit var status: TextView
     private val recents = ArrayList<Recent>()
@@ -145,7 +151,11 @@ class HomeActivity : ComponentActivity() {
                 intArrayOf(db.count(Kind.LIVE, hide), db.count(Kind.MOVIE, hide), db.count(Kind.SERIES, hide), db.archiveCount(hide)),
                 // Movies part-way through, then series an episode was last played from, then channels.
                 db.inProgress(6, hide).map { Recent(it.first, it.second) } +
-                    db.items(Kind.SERIES, null, false, null, 6, 0, recentOnly = true, hideLocked = hide).map { Recent(it, null) } +
+                    db.items(Kind.SERIES, null, false, null, 6, 0, recentOnly = true, hideLocked = hide).map { series ->
+                        val last = db.lastEpisode(series.id)
+                        val seen = last?.takeIf { !it.done }?.let { db.progress("e${it.episode}") }
+                        Recent(series, seen?.let { (pos, dur) -> if (dur > 0) (pos * 100 / dur).toInt().coerceIn(1, 99) else null }, last)
+                    } +
                     db.items(Kind.LIVE, null, false, null, 10, 0, recentOnly = true, hideLocked = hide).map { Recent(it, null) },
             )
         }
@@ -183,7 +193,7 @@ class HomeActivity : ComponentActivity() {
             return
         }
         if (r.item.kind == Kind.SERIES) {
-            startActivity(Intent(this, SeriesActivity::class.java).putExtra(SeriesActivity.ID, r.item.id))
+            resumeSeries(r)
             return
         }
         val channels = recents.filter { it.item.kind == Kind.LIVE }.map { it.item }
@@ -191,16 +201,52 @@ class HomeActivity : ComponentActivity() {
         Launch.play(this)
     }
 
+    private fun openSeries(item: Item) {
+        startActivity(Intent(this, SeriesActivity::class.java).putExtra(SeriesActivity.ID, item.id))
+    }
+
+    /**
+     * Carries on with a series where it was left: the episode that was part-way through, or the
+     * one after it when that was watched to the end. The episode list has to be asked for first;
+     * when that fails, or there is nothing to carry on with, the series screen opens instead.
+     */
+    private fun resumeSeries(r: Recent) {
+        val account = repo.account ?: return
+        if (r.last == null) {
+            openSeries(r.item); return
+        }
+        if (resuming) return
+        resuming = true
+        status.text = "Opening ${r.item.name}…"
+        lifecycleScope.launch {
+            val detail = withContext(Dispatchers.IO) { runCatching { repo.api.seriesDetail(account, r.item.id) }.getOrNull() }
+            resuming = false
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch     // the user has moved on
+            render(repo.sync.value)      // puts the status line back
+            val episodes = detail?.seasons?.values?.flatten().orEmpty()
+            val at = Playlist.resumeIndex(episodes, r.last)
+            if (at < 0) {
+                openSeries(r.item); return@launch
+            }
+            Playlist.episodes(account, r.item.id, r.item.name, r.item.icon, episodes, at)
+            withContext(Dispatchers.IO) { repo.db.touchRecent(Kind.SERIES, r.item.id) }
+            Launch.play(this@HomeActivity)
+        }
+    }
+
     /** Hold OK, or press MENU, on something under "Continue watching". */
     private fun recentMenu(position: Int): Boolean {
         val r = recents.getOrNull(position) ?: return false
         val movie = r.item.kind == Kind.MOVIE
+        val options = ArrayList<Option>()
+        if (r.item.kind == Kind.SERIES && r.last != null) {
+            options += Option("Continue watching", R.drawable.ic_play) { resumeSeries(r) }
+            options += Option("All episodes", R.drawable.ic_series) { openSeries(r.item) }
+        } else options += Option(if (r.item.kind == Kind.LIVE) "Watch" else "Open", R.drawable.ic_play) { open(recents.indexOf(r)) }
+        options += Option("Remove from Continue watching", R.drawable.ic_hide) { remove(r) }
         panel(
             r.item.name,
-            listOf(
-                Option(if (r.item.kind == Kind.LIVE) "Watch" else "Open", R.drawable.ic_play) { open(recents.indexOf(r)) },
-                Option("Remove from Continue watching", R.drawable.ic_hide) { remove(r) },
-            ),
+            options,
             if (movie) "Removing it also forgets where you stopped, so the movie starts from the beginning next time." else null,
         )
         return true
@@ -267,7 +313,13 @@ class HomeActivity : ComponentActivity() {
             h.name.text = r.item.name
             h.tag.text = when (r.item.kind) {
                 Kind.MOVIE -> "Resume movie"
-                Kind.SERIES -> "Continue series"
+                Kind.SERIES -> r.last?.let {
+                    when {
+                        !it.done -> "Continue  ·  ${it.short}"
+                        it.wasLast -> "Watched to ${it.short}"
+                        else -> "Next after ${it.short}"
+                    }
+                } ?: "Continue series"
                 else -> "Live TV"
             }
             h.tag.setTextColor(getColor(if (live) R.color.live else R.color.text_faint))

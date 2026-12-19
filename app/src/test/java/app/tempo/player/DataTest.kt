@@ -3,12 +3,14 @@ package app.tempo.player
 import androidx.test.core.app.ApplicationProvider
 import app.tempo.player.data.Db
 import app.tempo.player.data.Kind
+import app.tempo.player.data.PlayEntry
 import app.tempo.player.data.Guide
 import app.tempo.player.data.Epg
 import app.tempo.player.data.Repo
 import app.tempo.player.data.SyncState
 import app.tempo.player.data.XtreamApi
 import app.tempo.player.data.XtreamException
+import app.tempo.player.ui.Playlist
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -499,6 +501,71 @@ class DataTest {
         assertEquals(listOf("Movie 2"), db.inProgress(6, false).map { it.first.name })
         assertNull(db.item(Kind.LIVE, 7777))
         assertEquals(30, db.items(Kind.LIVE, null, false, null).size)
+        // What this version added is there too.
+        assertNull(db.lastEpisode(900))
+        db.setLastEpisode(900, "9001", "S1 E1")
+        assertEquals("9001", db.lastEpisode(900)!!.episode)
+        db.close()
+    }
+
+    @Test
+    fun the_episode_a_series_was_left_on_is_kept_and_found_again() {
+        val p = panel()
+        val a = api.login(p.url, "demo", "demo")
+        val db = Db(ApplicationProvider.getApplicationContext(), null)
+        val episodes = api.seriesDetail(a, 900).seasons.values.flatten()
+        assertEquals(listOf("9001", "9002", "9003"), episodes.map { it.id })
+
+        // Nothing watched: nothing to carry on with.
+        assertNull(db.lastEpisode(900))
+        assertEquals(-1, Playlist.resumeIndex(episodes, null))
+
+        // Part-way through episode 2: that is the one.
+        db.setLastEpisode(900, "9002", "S1 E2  ·  Ep 2")
+        var last = db.lastEpisode(900)!!
+        assertEquals("9002", last.episode)
+        assertEquals("S1 E2", last.short)
+        assertFalse(last.done)
+        assertEquals(1, Playlist.resumeIndex(episodes, last))
+
+        // Finishing some other episode changes nothing; finishing this one moves on, into the next season.
+        db.markEpisodeDone(900, "9001")
+        assertFalse(db.lastEpisode(900)!!.done)
+        db.markEpisodeDone(900, "9002")
+        last = db.lastEpisode(900)!!
+        assertTrue(last.done)
+        assertFalse(last.wasLast)
+        assertEquals(2, Playlist.resumeIndex(episodes, last))
+
+        // The final episode watched to the end: nothing after it, until the provider adds one.
+        db.setLastEpisode(900, "9003", "S2 E1  ·  Ep 1")
+        assertFalse(db.lastEpisode(900)!!.done)
+        db.markEpisodeDone(900, "9003", wasLast = true)
+        last = db.lastEpisode(900)!!
+        assertTrue(last.done && last.wasLast)
+        assertEquals(-1, Playlist.resumeIndex(episodes, last))
+        val more = episodes + episodes[2].copy(id = "9004", num = 2)
+        assertEquals(3, Playlist.resumeIndex(more, last))
+
+        // An episode the provider no longer lists, and another series, are no match.
+        db.setLastEpisode(900, "777", "S9 E9")
+        assertEquals(-1, Playlist.resumeIndex(episodes, db.lastEpisode(900)))
+        assertNull(db.lastEpisode(901))
+
+        // The list handed to the player holds every season, each entry knowing its series.
+        Playlist.episodes(a, 900, "Test Show", "", episodes, 1)
+        assertEquals(3, Playlist.size)
+        assertEquals("Test Show", Playlist.label)
+        val second = Playlist.current()
+        assertEquals("e9002", second.key)
+        assertEquals("9002", second.episodeId)
+        assertEquals(900, second.streamId)
+        assertEquals("S1 E2  ·  Ep 2", second.subtitle)
+        assertTrue(second.url.endsWith("/series/demo/demo/9002.mp4"))
+        assertEquals("S2 E1  ·  Ep 1", Playlist.entry(2).subtitle)
+        // Movies and channels are not episodes.
+        assertNull(PlayEntry("m501", "Movie", "", "u", "", false, 501).episodeId)
+        assertNull(PlayEntry("l1001", "Channel", "", "u", "", true, 1001, 1).episodeId)
         db.close()
     }
 

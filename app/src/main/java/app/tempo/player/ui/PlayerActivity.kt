@@ -23,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -176,7 +177,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         player = buildPlayer().also {
             it.addListener(this)
             it.addAnalyticsListener(decoderNames)
-            playerView.player = it
+            playerView.player = EpisodeControls(it)
         }
         playCurrent()
         handler.postDelayed(watchPicture, WATCH_MS)
@@ -291,7 +292,10 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         variant = if (variants.isEmpty()) 0 else repo.catchupForm.coerceIn(0, variants.size - 1)
         variantsTried = 0
         playerView.useController = !e.live
+        playerView.setShowNextButton(!e.live && Playlist.size > 1)      // movies have nothing to skip to
         if (e.live) lifecycleScope.launch(Dispatchers.IO) { repo.db.touchRecent(Kind.LIVE, e.streamId) }
+        // The episode a series is on is noted as soon as it starts, so Home can bring it back.
+        e.episodeId?.let { repo.db.setLastEpisode(e.streamId, it, e.subtitle) }
         var resumeAt = 0L
         if (!e.live) {
             repo.db.progress(e.key)?.let { (pos, dur) ->
@@ -362,7 +366,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                 if (e.live) {
                     retryLive()       // a live stream that "ends" has dropped
                 } else {
-                    repo.db.clearProgress(e.key)
+                    finished(e)
                     if (repo.autoNext && Playlist.index < Playlist.size - 1) {
                         Playlist.index++
                         playCurrent()   // next episode
@@ -475,7 +479,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         player = buildPlayer().also {
             it.addListener(this)
             it.addAnalyticsListener(decoderNames)
-            playerView.player = it
+            playerView.player = EpisodeControls(it)
         }
         load(e, at)
     }
@@ -503,7 +507,46 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         val dur = p.duration
         val pos = p.currentPosition
         if (dur == C.TIME_UNSET || dur <= 0 || pos <= 0) return
-        if (dur - pos < 20_000) repo.db.clearProgress(e.key) else repo.db.saveProgress(e.key, pos, dur)
+        if (dur - pos < 20_000) finished(e) else repo.db.saveProgress(e.key, pos, dur)
+    }
+
+    /** Watched to the end, or near enough: nothing to resume, and for a series the next episode is where to carry on. */
+    private fun finished(e: PlayEntry) {
+        repo.db.clearProgress(e.key)
+        e.episodeId?.let { repo.db.markEpisodeDone(e.streamId, it, wasLast = Playlist.index >= Playlist.size - 1) }
+    }
+
+    // ------------------------------------------------------------------ next and previous episode
+    private fun hasNextEpisode() = entry?.live == false && Playlist.size > 1 && Playlist.index < Playlist.size - 1
+
+    private fun hasPreviousEpisode() = entry?.live == false && Playlist.size > 1 && Playlist.index > 0
+
+    /**
+     * What the playback controls talk to. It makes their "next" button work for a series, where
+     * each episode is opened on its own rather than queued in the player: next goes to the
+     * following episode, previous to the one before when the current one has only just begun.
+     */
+    private inner class EpisodeControls(player: Player) : ForwardingPlayer(player) {
+        override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon()
+            .addIf(Player.COMMAND_SEEK_TO_NEXT, hasNextEpisode())
+            .addIf(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, hasNextEpisode())
+            .build()
+
+        override fun isCommandAvailable(command: Int): Boolean =
+            ((command == Player.COMMAND_SEEK_TO_NEXT || command == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && hasNextEpisode()) ||
+                super.isCommandAvailable(command)
+
+        override fun hasNextMediaItem() = hasNextEpisode() || super.hasNextMediaItem()
+
+        override fun seekToNext() {
+            if (hasNextEpisode()) tune(Playlist.index + 1, 0) else super.seekToNext()
+        }
+
+        override fun seekToNextMediaItem() = seekToNext()
+
+        override fun seekToPrevious() {
+            if (hasPreviousEpisode() && currentPosition < 3_000) tune(Playlist.index - 1, 0) else super.seekToPrevious()
+        }
     }
 
     // ------------------------------------------------------------------ overlay
@@ -572,6 +615,14 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         if (entry?.live == true) {
             options += Option("Channel list", R.drawable.ic_tv) { showChannels() }
             options += Option("Last channel", R.drawable.ic_replay) { lastChannel() }
+        }
+        if (hasNextEpisode()) {
+            val at = Playlist.index + 1
+            options += Option("Next episode  ·  " + Playlist.entry(at).subtitle, R.drawable.ic_play) { if (hasNextEpisode()) tune(at, 0) }
+        }
+        if (hasPreviousEpisode()) {
+            val at = Playlist.index - 1
+            options += Option("Previous episode  ·  " + Playlist.entry(at).subtitle, R.drawable.ic_replay) { if (hasPreviousEpisode()) tune(at, 0) }
         }
         options += Option("Subtitles  ·  " + (playingTrack(p, C.TRACK_TYPE_TEXT) ?: "Off")) { chooseTrack(C.TRACK_TYPE_TEXT) }
         options += Option("Audio track" + (playingTrack(p, C.TRACK_TYPE_AUDIO)?.let { "  ·  $it" } ?: "")) { chooseTrack(C.TRACK_TYPE_AUDIO) }
@@ -1149,10 +1200,10 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                     if (released(event)) chooseTrack(C.TRACK_TYPE_TEXT); return true
                 }
                 KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                    if (down && Playlist.size > 1) zap(+1); return true
+                    if (down && event.repeatCount == 0 && hasNextEpisode()) tune(Playlist.index + 1, 0); return true
                 }
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                    if (down && Playlist.size > 1) zap(-1); return true
+                    if (down && event.repeatCount == 0 && hasPreviousEpisode()) tune(Playlist.index - 1, 0); return true
                 }
             }
         }

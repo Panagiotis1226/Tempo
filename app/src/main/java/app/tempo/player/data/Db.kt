@@ -9,7 +9,7 @@ import android.database.sqlite.SQLiteStatement
  * Local copy of the catalogue. The app always reads from here, so screens open instantly
  * and scrolling never waits on the network.
  */
-class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(context, name, null, 4) {
+class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(context, name, null, 5) {
 
     init {
         setWriteAheadLoggingEnabled(true)   // lists stay readable while a refresh is writing
@@ -36,6 +36,15 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         createV2(db)
         createV3(db)
         createV4(db)
+        createV5(db)
+    }
+
+    /** Version 5 remembers, for each series, the episode that was played last, so it can be picked up again without hunting for it. */
+    private fun createV5(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE last_episode(series INTEGER PRIMARY KEY, episode TEXT NOT NULL, label TEXT NOT NULL, " +
+                "done INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL)"
+        )
     }
 
     /**
@@ -74,6 +83,7 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
             db.execSQL("DELETE FROM item WHERE kind>=$STAGING")     // what an interrupted refresh left behind
             for (kind in 0..2) rebuildTally(db, kind, kind)
         }
+        if (oldVersion < 5) createV5(db)
     }
 
     private fun rebuildTally(db: SQLiteDatabase, kind: Int, slot: Int) {
@@ -472,9 +482,33 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         writableDatabase.delete("progress", "key=?", arrayOf(key))
     }
 
+    // ------------------------------------------------------------------ the episode a series was left on
+    /** @param label how the episode is shown, e.g. "S2 E5  ·  The Return" */
+    fun setLastEpisode(series: Int, episode: String, label: String) {
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO last_episode(series, episode, label, done, at) VALUES(?,?,?,0,?)",
+            arrayOf<Any>(series, episode, label, System.currentTimeMillis())
+        )
+    }
+
+    /**
+     * The episode was watched to the end: the one after it is where to carry on.
+     * @param wasLast there was no episode after it at the time
+     */
+    fun markEpisodeDone(series: Int, episode: String, wasLast: Boolean = false) {
+        writableDatabase.execSQL(
+            "UPDATE last_episode SET done=? WHERE series=? AND episode=?", arrayOf<Any>(if (wasLast) 2 else 1, series, episode)
+        )
+    }
+
+    fun lastEpisode(series: Int): LastEpisode? =
+        readableDatabase.rawQuery("SELECT episode, label, done FROM last_episode WHERE series=?", arrayOf(series.toString())).use {
+            if (it.moveToFirst()) LastEpisode(it.getString(0), it.getString(1), it.getInt(2) != 0, it.getInt(2) == 2) else null
+        }
+
     fun clearAll() {
         val db = writableDatabase
-        for (t in arrayOf("item", "category", "fav", "progress", "recent", "lock", "hidden", "tally", "slot")) db.delete(t, null, null)
+        for (t in arrayOf("item", "category", "fav", "progress", "recent", "lock", "hidden", "tally", "slot", "last_episode")) db.delete(t, null, null)
         for (k in 0..2) slots.set(k, k)
     }
 

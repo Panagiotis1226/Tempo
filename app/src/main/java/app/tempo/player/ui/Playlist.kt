@@ -1,6 +1,8 @@
 package app.tempo.player.ui
 
 import app.tempo.player.data.Account
+import app.tempo.player.data.Episode
+import app.tempo.player.data.LastEpisode
 import app.tempo.player.data.Item
 import app.tempo.player.data.PlayEntry
 import app.tempo.player.data.XtreamApi
@@ -64,6 +66,40 @@ object Playlist {
         set(list.size, index, idAt = { list[it].id }, label = label, tag = tag) { i ->
             val it = list[i]
             PlayEntry("l${it.id}", it.name, "", XtreamApi.liveUrl(account, it.id, format), it.icon, true, it.id, it.num)
+        }
+    }
+
+    /**
+     * The episodes of a series, every season in order, so "next episode" carries on into the
+     * next season.
+     */
+    fun episodes(account: Account, seriesId: Int, name: String, icon: String, episodes: List<Episode>, index: Int) {
+        set(episodes.size, index, label = name) { i ->
+            val e = episodes[i]
+            PlayEntry(
+                key = "e${e.id}",
+                title = name,
+                subtitle = "S${e.season} E${e.num}" + if (e.title.isNotBlank()) "  ·  ${e.title}" else "",
+                url = XtreamApi.episodeUrl(account, e.id, e.ext),
+                icon = icon,
+                live = false,
+                streamId = seriesId,
+            )
+        }
+    }
+
+    /**
+     * Where to carry on in [episodes]: the one that was left part-way, or the one after it when it
+     * was watched to the end. -1 when there is nothing to carry on with.
+     */
+    fun resumeIndex(episodes: List<Episode>, last: LastEpisode?): Int {
+        if (last == null) return -1
+        val at = episodes.indexOfFirst { it.id == last.episode }
+        return when {
+            at < 0 -> -1
+            !last.done -> at
+            at + 1 < episodes.size -> at + 1
+            else -> -1
         }
     }
 

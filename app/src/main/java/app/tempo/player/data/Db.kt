@@ -395,6 +395,11 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         )
     }
 
+    /** Takes one channel, movie or series out of "recently watched". */
+    fun removeRecent(kind: Int, id: Int) {
+        writableDatabase.delete("recent", "kind=? AND id=?", arrayOf(kind.toString(), id.toString()))
+    }
+
     fun clearRecent(kind: Int) {
         writableDatabase.delete("recent", "kind=?", arrayOf(kind.toString()))
     }

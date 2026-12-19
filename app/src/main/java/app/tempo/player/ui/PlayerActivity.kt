@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextClock
 import android.widget.TextView
@@ -46,6 +47,9 @@ import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.RecyclerView
 import app.tempo.player.R
+import app.tempo.player.data.Category
+import app.tempo.player.data.Guide
+import app.tempo.player.data.Item
 import app.tempo.player.data.Kind
 import app.tempo.player.data.PlayEntry
 import app.tempo.player.data.Repo
@@ -67,14 +71,27 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     private lateinit var overlay: View
     private lateinit var title: TextView
     private lateinit var now: TextView
-    private lateinit var next: TextView
+    private lateinit var upcoming: View
     private lateinit var icon: ImageView
     private lateinit var message: TextView
     private lateinit var channelPanel: View
     private lateinit var channelList: VerticalGridView
+    private lateinit var categoryList: VerticalGridView
+    private lateinit var channelTitle: TextView
+    private lateinit var channelGuide: View
     private lateinit var digits: TextView
     private lateinit var note: TextView
     private val channelAdapter = ChannelAdapter()
+    private val categoryAdapter = CategoryAdapter()
+
+    // The channel list over the picture can look through another category without leaving the
+    // channel that is playing. Null while it shows the list being watched.
+    private var panelItems: List<Item>? = null
+    private var panelLabel = ""
+    private var panelTag = ""
+    private val panelCats = ArrayList<PanelCat>()
+    private var showingCats = false
+    private var panelJob: Job? = null
 
     private var player: ExoPlayer? = null
     private var entry: PlayEntry? = null
@@ -119,18 +136,25 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         overlay = findViewById(R.id.overlay)
         title = findViewById(R.id.title)
         now = findViewById(R.id.now)
-        next = findViewById(R.id.next)
+        upcoming = findViewById(R.id.upcoming)
         icon = findViewById(R.id.icon)
         message = findViewById(R.id.message)
         digits = findViewById(R.id.digits)
         note = findViewById(R.id.note)
         channelPanel = findViewById(R.id.channelPanel)
         channelList = findViewById(R.id.channelList)
-        channelList.setNumColumns(1)
-        channelList.setColumnWidth(0)
-        channelList.setHasFixedSize(true)
-        channelList.itemAnimator = null
+        categoryList = findViewById(R.id.categoryList)
+        channelTitle = findViewById(R.id.channelTitle)
+        channelGuide = findViewById(R.id.channelGuide)
+        for (grid in arrayOf(channelList, categoryList)) {
+            grid.setNumColumns(1)
+            grid.setColumnWidth(0)
+            grid.setHasFixedSize(true)
+            grid.itemAnimator = null
+        }
         channelList.adapter = channelAdapter
+        categoryList.adapter = categoryAdapter
+        channelTitle.setOnClickListener { if (!showingCats) showCategories() }   // touch screens and mice
         channelList.setOnChildViewHolderSelectedListener(object : OnChildViewHolderSelectedListener() {
             override fun onChildViewHolderSelected(parent: RecyclerView, child: RecyclerView.ViewHolder?, position: Int, subposition: Int) {
                 showChannelInfo(position)
@@ -303,7 +327,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         val same = target.live && target.streamId == entry?.streamId
         saveProgress()
         Playlist.index = index
-        channelAdapter.markCurrent()
+        channelAdapter.markCurrent(target.streamId)
         if (same) {      // already on it
             entry?.let { showOverlay(it) }
             return
@@ -483,10 +507,11 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     }
 
     // ------------------------------------------------------------------ overlay
-    private fun showOverlay(e: PlayEntry) {
+    /** @param asked the banner was called up with OK, so it stays long enough to read what is coming up */
+    private fun showOverlay(e: PlayEntry, asked: Boolean = false) {
         title.text = if (e.live && e.number > 0) "${e.number}   ${e.title}" else e.title
         now.text = e.subtitle
-        next.text = ""
+        upcoming.visibility = View.GONE
         val bar = findViewById<ProgressBar>(R.id.progress)
         bar.visibility = View.GONE
         findViewById<View>(R.id.hint).visibility = if (e.live) View.VISIBLE else View.GONE
@@ -499,23 +524,23 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         } else icon.load(e.icon)
         overlay.visibility = View.VISIBLE
         handler.removeCallbacks(hideOverlay)
-        handler.postDelayed(hideOverlay, 5_000)
+        handler.postDelayed(hideOverlay, if (asked) 10_000 else 5_000)
         epgJob?.cancel()
         if (e.live) {
             epgJob = lifecycleScope.launch {
                 val list = repo.epg(e.streamId)
                 if (entry !== e) return@launch
                 val t = System.currentTimeMillis() / 1000
-                val current = list.firstOrNull { it.start <= t && t < it.end } ?: list.firstOrNull()
-                val following = list.firstOrNull { it.start >= (current?.end ?: t) && it !== current }
-                if (current != null) {
-                    if (current.start <= t && t < current.end) {
-                        bar.progress = ((t - current.start) * 100 / (current.end - current.start)).toInt()
-                        bar.visibility = View.VISIBLE
-                    }
-                    now.text = "${clock.format(Date(current.start * 1000))} – ${clock.format(Date(current.end * 1000))}   ${current.title}"
+                val guide = Guide.at(list, t)
+                guide.current?.let { c ->
+                    bar.progress = ((t - c.start) * 100 / (c.end - c.start)).toInt()
+                    bar.visibility = View.VISIBLE
+                    now.text = "${clock.format(Date(c.start * 1000))} – ${clock.format(Date(c.end * 1000))}   ${c.title}"
                 }
-                if (following != null) next.text = "Next  ${clock.format(Date(following.start * 1000))}   ${following.title}"
+                if (guide.next.isNotEmpty()) {
+                    fillProgrammes(findViewById(R.id.upcomingList), guide.next, clock, !repo.time24)
+                    upcoming.visibility = View.VISIBLE
+                }
             }
         }
     }
@@ -666,6 +691,13 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     }
 
     // ------------------------------------------------------------------ channel list over the picture
+    /** One line of the category list that the channel list can be swapped for. */
+    private class PanelCat(val tag: String, val id: String?, val name: String, val count: Int, val locked: Boolean)
+
+    private fun rowCount() = panelItems?.size ?: if (entry?.live == true) Playlist.size else 0
+
+    private fun rowId(position: Int) = panelItems?.get(position)?.id ?: Playlist.entry(position).streamId
+
     private fun showChannels(mayLoad: Boolean = true) {
         val e = entry ?: return
         if (!e.live) return
@@ -677,36 +709,54 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         }
         handler.removeCallbacks(hideOverlay)
         overlay.visibility = View.GONE
-        channelAdapter.notifyDataSetChanged()
-        findViewById<TextView>(R.id.channelCount).text = "%,d".format(Playlist.size)
         if (channelPanel.visibility != View.VISIBLE) {
             channelPanel.visibility = View.VISIBLE
             channelPanel.translationX = -channelPanel.width.toFloat().coerceAtLeast(1f)
             channelPanel.animate().translationX(0f).setDuration(140).start()
         }
-        channelList.selectedPosition = Playlist.index
-        if (!channelList.requestFocus()) {
-            // The first time, the rows do not exist until the panel has been laid out; the
-            // highlight is handed over as soon as they do.
-            val observer = channelList.viewTreeObserver
-            observer.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
-                override fun onGlobalLayout() {
-                    if (channelPanel.visibility != View.VISIBLE || channelList.requestFocus()) {
-                        channelList.viewTreeObserver.removeOnGlobalLayoutListener(this)
-                    }
-                }
-            })
-        }
-        showChannelInfo(Playlist.index)
+        panelItems = null
+        showChannelRows(Playlist.label, Playlist.tag, Playlist.index)
         keepChannelsOpen()
+    }
+
+    /** Puts channels in the panel: the list being watched, or [panelItems] while another category is looked through. */
+    private fun showChannelRows(label: String, tag: String, focus: Int) {
+        showingCats = false
+        panelLabel = label
+        panelTag = tag
+        categoryList.visibility = View.GONE
+        channelList.visibility = View.VISIBLE
+        channelTitle.text = label.ifEmpty { "Channels" }
+        findViewById<TextView>(R.id.channelCount).text = "%,d".format(rowCount())
+        findViewById<TextView>(R.id.channelHint).text = "LEFT  Categories"
+        channelAdapter.notifyDataSetChanged()
+        channelList.selectedPosition = focus
+        focusWhenReady(channelList)
+        showChannelInfo(focus)
+    }
+
+    /** Hands the highlight to a list, now or as soon as its rows exist. */
+    private fun focusWhenReady(grid: VerticalGridView) {
+        if (grid.requestFocus()) return
+        grid.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                if (channelPanel.visibility != View.VISIBLE || grid.visibility != View.VISIBLE || grid.requestFocus()) {
+                    grid.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                }
+            }
+        })
     }
 
     private fun hideChannels() {
         handler.removeCallbacks(closeChannels)
         channelInfoJob?.cancel()
+        panelJob?.cancel()
+        channelGuide.visibility = View.GONE
         if (channelPanel.visibility != View.VISIBLE) return
         channelPanel.animate().cancel()
         channelPanel.visibility = View.GONE
+        panelItems = null
+        showingCats = false
         playerView.requestFocus()
     }
 
@@ -727,28 +777,128 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                 flash("There are no other channels to show")
                 return@launch
             }
-            Playlist.channels(account, repo.liveFormat, all, at)
+            Playlist.channels(account, repo.liveFormat, all, at, ALL_CHANNELS, Playlist.ALL)
             then()
         }
     }
 
-    /** What is on now for the highlighted channel, shown under the list. */
-    private fun showChannelInfo(position: Int) {
-        val nowLine = findViewById<TextView>(R.id.channelNow)
+    // LEFT again, from the channels: every category, to look through another one while this channel keeps playing.
+    private fun showCategories() {
+        panelJob?.cancel()
         channelInfoJob?.cancel()
-        if (position !in 0 until Playlist.size) return
-        val c = Playlist.entry(position)
-        nowLine.text = ""
+        val hide = repo.hideLocked
+        panelJob = lifecycleScope.launch {
+            class Loaded(val cats: List<Category>, val total: Int, val favs: Int, val recents: Int, val locks: Set<String>)
+            val l = withContext(Dispatchers.IO) {
+                val db = repo.db
+                Loaded(
+                    db.categories(Kind.LIVE), db.count(Kind.LIVE, hide), db.favCount(Kind.LIVE, hide),
+                    db.recentCount(Kind.LIVE, hide), db.lockedCategories(Kind.LIVE),
+                )
+            }
+            if (channelPanel.visibility != View.VISIBLE) return@launch
+            panelCats.clear()
+            if (l.favs > 0) panelCats += PanelCat(Playlist.FAVOURITES, null, getString(R.string.favourites), l.favs, false)
+            if (l.recents > 0) panelCats += PanelCat(Playlist.RECENT, null, getString(R.string.recent), l.recents, false)
+            panelCats += PanelCat(Playlist.ALL, null, ALL_CHANNELS, l.total, false)
+            for (c in l.cats) panelCats += PanelCat(Playlist.category(c.id), c.id, c.name, c.count, c.id in l.locks)
+            showingCats = true
+            channelGuide.visibility = View.GONE
+            channelList.visibility = View.GONE
+            categoryList.visibility = View.VISIBLE
+            channelTitle.text = "Categories"
+            findViewById<TextView>(R.id.channelCount).text = panelCats.size.toString()
+            findViewById<TextView>(R.id.channelHint).text = "OK  Open     BACK  Channels"
+            categoryAdapter.notifyDataSetChanged()
+            categoryList.selectedPosition = panelCats.indexOfFirst { it.tag == panelTag }.coerceAtLeast(0)
+            focusWhenReady(categoryList)
+        }
+    }
+
+    private fun openPanelCategory(position: Int) {
+        val c = panelCats.getOrNull(position) ?: return
+        if (c.locked && repo.hideLocked) {
+            handler.removeCallbacks(closeChannels)     // the list waits behind the PIN prompt
+            withPin { loadPanelCategory(c) }
+            return
+        }
+        loadPanelCategory(c)
+    }
+
+    private fun loadPanelCategory(c: PanelCat) {
+        panelJob?.cancel()
+        val hide = repo.hideLocked
+        val sort = repo.sort(Kind.LIVE)
+        val playing = entry?.streamId
+        panelJob = lifecycleScope.launch {
+            val list = withContext(Dispatchers.IO) {
+                repo.db.items(
+                    Kind.LIVE, c.id, c.tag == Playlist.FAVOURITES, null, recentOnly = c.tag == Playlist.RECENT,
+                    sort = sort, hideLocked = hide && c.id == null,
+                )
+            }
+            if (channelPanel.visibility != View.VISIBLE) return@launch
+            if (list.isEmpty()) {
+                flash("No channels in ${c.name}"); return@launch
+            }
+            panelItems = list
+            showChannelRows(c.name, c.tag, list.indexOfFirst { it.id == playing }.coerceAtLeast(0))
+            keepChannelsOpen()
+        }
+    }
+
+    /** BACK from the categories: the channels that were showing before. */
+    private fun leaveCategories() {
+        panelJob?.cancel()
+        val items = panelItems
+        if (items == null) showChannelRows(Playlist.label, Playlist.tag, Playlist.index)
+        else showChannelRows(panelLabel, panelTag, items.indexOfFirst { it.id == entry?.streamId }.coerceAtLeast(0))
+    }
+
+    /** The card beside the list: what the highlighted channel is showing now, and the programmes after it. */
+    private fun showChannelInfo(position: Int) {
+        channelInfoJob?.cancel()
+        if (channelPanel.visibility != View.VISIBLE || showingCats || position !in 0 until rowCount()) {
+            channelGuide.visibility = View.GONE; return
+        }
+        val id = rowId(position)
+        val name = panelItems?.get(position)?.name ?: Playlist.entry(position).title
+        val body = arrayOf<View>(
+            findViewById(R.id.guideNowLabel), findViewById(R.id.guideNow), findViewById(R.id.guideProgress),
+            findViewById(R.id.guideNextLabel), findViewById(R.id.guideNext),
+        )
+        // Until this channel's listings arrive, the last channel's are greyed rather than passed off as its own.
+        findViewById<TextView>(R.id.guideChannel).text = name
+        for (v in body) v.alpha = 0.3f
         channelInfoJob = lifecycleScope.launch {
             delay(400)   // only ask once the highlight has settled
-            val list = repo.epg(c.streamId)
+            val list = repo.epg(id)
             val t = System.currentTimeMillis() / 1000
-            val current = list.firstOrNull { it.start <= t && t < it.end }
-            nowLine.text = current?.title ?: "No programme information"
+            val guide = Guide.at(list, t)
+            val current = guide.current
+            findViewById<TextView>(R.id.guideNow).text =
+                if (current != null) "${clock.format(Date(current.start * 1000))} – ${clock.format(Date(current.end * 1000))}   ${current.title}"
+                else "No programme information"
+            findViewById<ProgressBar>(R.id.guideProgress).apply {
+                visibility = if (current != null) View.VISIBLE else View.GONE
+                if (current != null) progress = ((t - current.start) * 100 / (current.end - current.start)).toInt()
+            }
+            findViewById<View>(R.id.guideNowLabel).visibility = if (current != null) View.VISIBLE else View.GONE
+            findViewById<View>(R.id.guideNextLabel).visibility = if (guide.next.isEmpty()) View.GONE else View.VISIBLE
+            fillProgrammes(findViewById(R.id.guideNext), guide.next, clock, !repo.time24)
+            for (v in body) v.alpha = 1f
+            channelGuide.visibility = View.VISIBLE
         }
     }
 
     private fun pickChannel(position: Int) {
+        if (position !in 0 until rowCount()) return
+        val items = panelItems
+        if (items != null) {
+            // A channel from the category that was being looked through: that category is now the one being watched.
+            val account = repo.account ?: return
+            Playlist.channels(account, repo.liveFormat, items, position, panelLabel, panelTag)
+        }
         hideChannels()
         tune(position, 0)
     }
@@ -762,7 +912,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     }
 
     private inner class ChannelAdapter : RecyclerView.Adapter<ChannelHolder>() {
-        override fun getItemCount() = if (entry?.live == true) Playlist.size else 0
+        override fun getItemCount() = rowCount()
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChannelHolder {
             val h = ChannelHolder(LayoutInflater.from(parent.context).inflate(R.layout.row_channel, parent, false))
@@ -772,18 +922,22 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         }
 
         override fun onBindViewHolder(holder: ChannelHolder, position: Int) {
-            val c = Playlist.entry(position)
-            holder.streamId = c.streamId
-            holder.num.text = if (c.number > 0) c.number.toString() else (position + 1).toString()
-            holder.name.text = c.title
-            holder.initials.text = initials(c.title)
-            holder.itemView.isActivated = position == Playlist.index
-            if (c.icon.isEmpty()) {
+            val item = panelItems?.get(position)
+            val c = if (item == null) Playlist.entry(position) else null
+            val id = item?.id ?: c!!.streamId
+            val number = item?.num ?: c!!.number
+            val name = item?.name ?: c!!.title
+            val logo = item?.icon ?: c!!.icon
+            holder.streamId = id
+            holder.num.text = if (number > 0) number.toString() else (position + 1).toString()
+            holder.name.text = name
+            holder.initials.text = initials(name)
+            holder.itemView.isActivated = id == entry?.streamId
+            if (logo.isEmpty()) {
                 holder.icon.dispose()
                 holder.icon.setImageDrawable(null)
             } else {
-                val id = c.streamId
-                holder.icon.load(c.icon) {
+                holder.icon.load(logo) {
                     listener(onSuccess = { _, _ -> if (holder.streamId == id) holder.initials.text = "" })
                 }
             }
@@ -794,11 +948,36 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         }
 
         /** Moves the "playing" marker without rebuilding the rows. */
-        fun markCurrent() {
+        fun markCurrent(streamId: Int) {
             for (i in 0 until channelList.childCount) {
                 val child = channelList.getChildAt(i)
-                child.isActivated = channelList.getChildAdapterPosition(child) == Playlist.index
+                child.isActivated = (channelList.getChildViewHolder(child) as? ChannelHolder)?.streamId == streamId
             }
+        }
+    }
+
+    private class CategoryHolder(v: View) : RecyclerView.ViewHolder(v) {
+        val name: TextView = v.findViewById(R.id.name)
+        val count: TextView = v.findViewById(R.id.count)
+        val lock: View = v.findViewById(R.id.lock)
+    }
+
+    private inner class CategoryAdapter : RecyclerView.Adapter<CategoryHolder>() {
+        override fun getItemCount() = panelCats.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CategoryHolder {
+            val h = CategoryHolder(LayoutInflater.from(parent.context).inflate(R.layout.row_category, parent, false))
+            h.itemView.setOnClickListener { openPanelCategory(h.bindingAdapterPosition) }
+            return h
+        }
+
+        override fun onBindViewHolder(holder: CategoryHolder, position: Int) {
+            val c = panelCats[position]
+            val shut = c.locked && repo.hideLocked
+            holder.name.text = c.name
+            holder.lock.visibility = if (c.locked) View.VISIBLE else View.GONE
+            holder.count.text = if (shut) "" else "%,d".format(c.count)
+            holder.itemView.isActivated = c.tag == Playlist.tag     // the category being watched
         }
     }
 
@@ -840,7 +1019,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                 if (at < 0) {
                     flash("No channel $n"); return@launch
                 }
-                Playlist.channels(account, repo.liveFormat, all, at)
+                Playlist.channels(account, repo.liveFormat, all, at, ALL_CHANNELS, Playlist.ALL)
                 channelAdapter.notifyDataSetChanged()
             }
             tune(at, 0)
@@ -882,10 +1061,23 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             if (channelPanel.visibility == View.VISIBLE) {
                 keepChannelsOpen()
                 return when (event.keyCode) {
+                    // From the categories, BACK returns to the channels; from the channels it closes the list.
                     KeyEvent.KEYCODE_BACK -> {
-                        if (!down) hideChannels(); true
+                        if (released(event)) {
+                            if (showingCats) leaveCategories() else hideChannels()
+                        }
+                        true
                     }
-                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MENU -> {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (first && !showingCats) showCategories(); true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (first) {
+                            if (showingCats) openPanelCategory(categoryList.selectedPosition) else hideChannels()
+                        }
+                        true
+                    }
+                    KeyEvent.KEYCODE_MENU -> {
                         if (first) hideChannels(); true
                     }
                     else -> super.dispatchKeyEvent(event)     // the list moves and picks by itself
@@ -929,7 +1121,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                     else if (down) okHeld = true
                     else if (!event.isCanceled) {
                         if (okHeld) showTrackMenu()
-                        else if (overlay.visibility == View.VISIBLE) hideOverlay.run() else showOverlay(e)
+                        else if (overlay.visibility == View.VISIBLE) hideOverlay.run() else showOverlay(e, asked = true)
                     }
                     return true
                 }
@@ -994,7 +1186,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                     dy < -threshold -> zap(+1)
                     dy > threshold -> zap(-1)
                     overlay.visibility == View.VISIBLE -> hideOverlay.run()
-                    else -> showOverlay(e)
+                    else -> showOverlay(e, asked = true)
                 }
             }
         }
@@ -1004,5 +1196,6 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     private companion object {
         const val MAX_RETRIES = 4
         const val WATCH_MS = 2_000L     // how often the picture is checked for having stopped
+        const val ALL_CHANNELS = "All channels"
     }
 }

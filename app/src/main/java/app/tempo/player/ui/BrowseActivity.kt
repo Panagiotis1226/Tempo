@@ -413,7 +413,16 @@ class BrowseActivity : ComponentActivity() {
                     openGuide(item); return
                 }
                 // The player zaps through exactly what is on screen.
-                Playlist.channels(account, repo.liveFormat, ArrayList(items), position)
+                val cat = cats.getOrNull(selectedCat)
+                val searching = search.text.isNotEmpty() || cat == null
+                val tag = when {
+                    searching -> ""
+                    cat!!.type == FAV -> Playlist.FAVOURITES
+                    cat.type == RECENT -> Playlist.RECENT
+                    cat.type == REAL && cat.id != null -> Playlist.category(cat.id)
+                    else -> Playlist.ALL
+                }
+                Playlist.channels(account, repo.liveFormat, ArrayList(items), position, if (searching) "Search results" else cat!!.name, tag)
                 Launch.play(this)
             }
             Kind.MOVIE -> startActivity(Intent(this, MovieActivity::class.java).putExtra(MovieActivity.ID, item.id))

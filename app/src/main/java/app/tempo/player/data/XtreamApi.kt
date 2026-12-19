@@ -133,7 +133,8 @@ class XtreamApi(private val http: OkHttpClient) {
     }
 
     // ------------------------------------------------------------------ details
-    fun shortEpg(account: Account, streamId: Int, limit: Int = 4): List<Epg> =
+    /** What is on now and next. One small request per channel; nothing is stored. */
+    fun shortEpg(account: Account, streamId: Int, limit: Int = SHORT_EPG): List<Epg> =
         parseEpg(getJson(account, "get_short_epg", mapOf("stream_id" to streamId.toString(), "limit" to limit.toString())))
 
     /** Everything the panel knows for one channel: past programmes (for catch-up) and what is coming. */
@@ -241,6 +242,9 @@ class XtreamApi(private val http: OkHttpClient) {
     companion object {
         /** What is sent unless the user picks another. Some panels reject agents they do not know. */
         const val DEFAULT_USER_AGENT = "IPTVSmartersPlayer"
+
+        /** Listings asked for per channel: the one on now, the five after it, and a spare for one that has just ended. */
+        const val SHORT_EPG = 8
 
         /** Adds http:// when missing, strips a pasted player_api.php/get.php tail, ends with "/". */
         fun normalizeBaseUrl(raw: String): String? {

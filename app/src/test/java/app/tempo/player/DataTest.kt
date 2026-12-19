@@ -3,6 +3,8 @@ package app.tempo.player
 import androidx.test.core.app.ApplicationProvider
 import app.tempo.player.data.Db
 import app.tempo.player.data.Kind
+import app.tempo.player.data.Guide
+import app.tempo.player.data.Epg
 import app.tempo.player.data.Repo
 import app.tempo.player.data.SyncState
 import app.tempo.player.data.XtreamApi
@@ -195,6 +197,59 @@ class DataTest {
         assertEquals(2, r.epg(1001).size)
         assertEquals(2, r.epg(1001).size)
         assertEquals(1, p.paths.count { it.contains("get_short_epg") })
+    }
+
+    @Test
+    fun guide_picks_what_is_on_and_the_five_after() {
+        fun e(title: String, from: Long, to: Long) = Epg(title, "", from, to)
+        val now = 10_000L
+        val listings = listOf(
+            e("Ended", 8_000, 9_000), e("On now", 9_000, 11_000), e("On now", 9_000, 11_000),
+            e("A", 11_000, 12_000), e("A", 11_000, 12_000), e("B", 12_000, 13_000), e("C", 13_000, 14_000),
+            e("D", 14_000, 15_000), e("E", 15_000, 16_000), e("F", 16_000, 17_000),
+        ).shuffled(java.util.Random(1))
+        val g = Guide.at(listings, now)
+        assertEquals("On now", g.current!!.title)
+        assertEquals(listOf("A", "B", "C", "D", "E"), g.next.map { it.title })    // five, each once, in order
+        assertEquals(listOf("A", "B"), Guide.at(listings, now, count = 2).next.map { it.title })
+
+        // Nothing on at this moment: what follows is still listed, and nothing old is passed off as current.
+        val gap = Guide.at(listOf(e("Ended", 1, 2), e("Later", 20_000, 21_000)), now)
+        assertNull(gap.current)
+        assertEquals(listOf("Later"), gap.next.map { it.title })
+        val stale = Guide.at(listOf(e("Yesterday", 1, 2)), now)
+        assertNull(stale.current)
+        assertTrue(stale.next.isEmpty())
+    }
+
+    @Test
+    fun the_short_guide_asks_for_enough_to_show_five_coming_up() = runBlocking {
+        val p = panel()
+        p.longGuide = true
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        val g = Guide.at(r.epg(1001), System.currentTimeMillis() / 1000)
+        assertEquals("Evening News", g.current!!.title)
+        assertEquals(listOf("Weather", "Quiz Hour", "Documentary", "Football", "Late Film"), g.next.map { it.title })
+        // Still one small request per channel.
+        assertTrue(p.paths.single { it.contains("get_short_epg") }.contains("limit=8"))
+    }
+
+    @Test
+    fun one_item_can_be_taken_out_of_recently_watched() = runBlocking {
+        val p = panel()
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        r.sync()
+        val db = r.db
+        db.touchRecent(Kind.LIVE, 1001)
+        db.touchRecent(Kind.LIVE, 1002)
+        db.touchRecent(Kind.SERIES, 900)
+        db.removeRecent(Kind.LIVE, 1001)
+        assertEquals(listOf(1002), db.items(Kind.LIVE, null, false, null, recentOnly = true).map { it.id })
+        assertEquals(1, db.recentCount(Kind.SERIES))      // other sections are left alone
+        db.removeRecent(Kind.LIVE, 4242)                  // not there: nothing happens
+        assertEquals(1, db.recentCount(Kind.LIVE))
     }
 
     @Test

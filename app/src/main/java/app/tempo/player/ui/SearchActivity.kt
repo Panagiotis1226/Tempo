@@ -134,7 +134,7 @@ class SearchActivity : ComponentActivity() {
         when (section.kind) {
             Kind.LIVE -> {
                 // Up and down in the player then move through the other channels that were found.
-                Playlist.channels(account, repo.liveFormat, section.items, position)
+                Playlist.channels(account, repo.liveFormat, section.items, position, "Search results")
                 Launch.play(this)
             }
             Kind.MOVIE -> startActivity(Intent(this, MovieActivity::class.java).putExtra(MovieActivity.ID, item.id))

@@ -9,7 +9,8 @@ not affiliated with any IPTV provider or with any other player app.
 
 ## Features
 
-- **Live TV** with a channel list over the video, number entry, last-channel button and a
+- **Live TV** with a channel list over the video that can switch category without stopping
+  what is playing, what is on now and the five programmes after it, number entry, last-channel button and a
   programme guide
 - **Movies and series** with resume, next-episode autoplay and search
 - **Catch-up** for channels whose provider keeps an archive. A recording that will not open is
@@ -35,6 +36,8 @@ not affiliated with any IPTV provider or with any other player app.
 - Can hand playback to another player such as VLC
 - Checks for new versions and updates itself, after asking
 - Clear cache in Settings, for stored logos, posters and update files
+- Items can be removed from Continue watching: hold OK on one
+- Exit on the Home screen (or BACK there) closes the app completely, leaving no stream open
 
 ## Install
 

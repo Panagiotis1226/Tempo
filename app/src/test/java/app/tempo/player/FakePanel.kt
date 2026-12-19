@@ -11,6 +11,10 @@ class FakePanel(private val channels: Int = 50, private val quirks: Boolean = fa
     val server = MockWebServer()
     val paths = ArrayList<String>()
 
+    /** The short guide lists a whole evening instead of two programmes. */
+    @Volatile
+    var longGuide = false
+
     /** The User-Agent each path was last asked for with. */
     val agents = HashMap<String, String>()
 
@@ -88,6 +92,20 @@ class FakePanel(private val channels: Int = 50, private val quirks: Boolean = fa
             }
             "get_short_epg" -> {
                 val now = System.currentTimeMillis() / 1000
+                if (longGuide) {
+                    // A full evening, with one listing sent twice as some panels do. Only as many as were asked for.
+                    val titles = listOf("Evening News", "Weather", "Weather", "Quiz Hour", "Documentary", "Football", "Late Film", "Night Music", "Sign-off")
+                    var from = now - 600
+                    var last = ""
+                    val rows = titles.mapIndexed { n, title ->
+                        if (title == last) from -= 1200
+                        last = title
+                        val row = """{"id":"$n","title":"${b64(title)}","description":"","start_timestamp":"$from","stop_timestamp":"${from + 1200}"}"""
+                        from += 1200
+                        row
+                    }.take(u.queryParameter("limit")?.toIntOrNull() ?: 4)
+                    return json("""{"epg_listings":[${rows.joinToString(",")}]}""")
+                }
                 json("""{"epg_listings":[
                     {"id":"1","title":"${b64("Evening News")}","description":"${b64("Headlines")}",
                      "start":"2026-01-01 10:00:00","end":"2026-01-01 11:00:00",

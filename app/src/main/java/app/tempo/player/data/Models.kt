@@ -44,6 +44,30 @@ data class Epg(
     val archived: Boolean = false,    // the panel can replay it
 )
 
+/** What is on now and what follows it, picked out of a channel's listings. */
+class Guide(val current: Epg?, val next: List<Epg>) {
+    companion object {
+        /** How many programmes after the current one are shown. */
+        const val UPCOMING = 5
+
+        /** @param now unix seconds */
+        fun at(listings: List<Epg>, now: Long, count: Int = UPCOMING): Guide {
+            val sorted = listings.sortedBy { it.start }
+            val current = sorted.lastOrNull { it.start <= now && now < it.end }
+            val next = ArrayList<Epg>()
+            var lastStart = current?.start ?: Long.MIN_VALUE
+            for (e in sorted) {
+                // Panels sometimes send a listing twice; each start time is listed once.
+                if (e === current || e.end <= now || e.end <= e.start || e.start <= lastStart) continue
+                next += e
+                lastStart = e.start
+                if (next.size == count) break
+            }
+            return Guide(current, next)
+        }
+    }
+}
+
 data class MovieDetail(
     val plot: String = "",
     val genre: String = "",

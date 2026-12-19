@@ -8,6 +8,10 @@ import android.content.Intent
 import android.net.Uri
 import android.text.Editable
 import android.text.InputType
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
@@ -26,11 +30,14 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import app.tempo.player.R
 import app.tempo.player.data.Category
+import app.tempo.player.data.Epg
 import app.tempo.player.data.Kind
 import app.tempo.player.repo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
 
 fun Activity.toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
@@ -284,6 +291,59 @@ fun initials(name: String): String {
         else -> "" + words[0].first { it.isLetterOrDigit() } + words[1].first { it.isLetterOrDigit() }
     }
     return letters.uppercase()
+}
+
+/**
+ * Fills [box] with one line per programme, start time first. Lines already there are reused.
+ * @param wideTimes leave room for "10:30 PM" rather than "22:30"
+ */
+fun fillProgrammes(box: LinearLayout, list: List<Epg>, clock: DateFormat, wideTimes: Boolean) {
+    val context = box.context
+    val dp = context.resources.displayMetrics.density
+    while (box.childCount > list.size) box.removeViewAt(box.childCount - 1)
+    for ((i, e) in list.withIndex()) {
+        val row = box.getChildAt(i) as? LinearLayout ?: LinearLayout(context).also { row ->
+            row.orientation = LinearLayout.HORIZONTAL
+            row.setPadding(0, (5 * dp).toInt(), 0, 0)
+            row.addView(TextView(context).apply {
+                textSize = 14f
+                setTextColor(context.getColor(R.color.text_dim))
+            }, LinearLayout.LayoutParams(((if (wideTimes) 78 else 52) * dp).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.addView(TextView(context).apply {
+                textSize = 14f
+                setTextColor(context.getColor(R.color.text))
+                setSingleLine()
+                ellipsize = TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            box.addView(row)
+        }
+        (row.getChildAt(0) as TextView).text = clock.format(Date(e.start * 1000))
+        (row.getChildAt(1) as TextView).text = e.title
+    }
+}
+
+/** Closing the app for real: every screen gone, nothing left running, no stream left open. */
+object Exit {
+    /** Replaced in tests, which must not lose the process they run in. */
+    var endProcess: () -> Unit = { Process.killProcess(Process.myPid()) }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val end = Runnable { leaving = false; endProcess() }
+    private var leaving = false
+
+    fun now(activity: Activity) {
+        leaving = true
+        activity.finishAndRemoveTask()
+        // The process goes once the screen has closed (see [closed]), or after this long if the system is slow to say so.
+        handler.postDelayed(end, 2_500)
+    }
+
+    /** The first screen calls this when it has been taken down. */
+    fun closed() {
+        if (!leaving) return
+        handler.removeCallbacks(end)
+        handler.post(end)
+    }
 }
 
 object Launch {

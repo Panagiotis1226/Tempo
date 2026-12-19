@@ -16,6 +16,7 @@ import app.tempo.player.data.Repo
 import app.tempo.player.ui.BrowseActivity
 import app.tempo.player.ui.Choices
 import app.tempo.player.ui.EpgActivity
+import app.tempo.player.ui.Exit
 import app.tempo.player.ui.HomeActivity
 import app.tempo.player.ui.LoginActivity
 import app.tempo.player.ui.MovieActivity
@@ -310,6 +311,186 @@ class ScreensTest {
         assertEquals(1002, Playlist.previous(1040, account.id)!!.streamId)
         assertNull(Playlist.previous(1040, account.id + 1))    // another user's history is not offered
         controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun channel_list_switches_category_and_shows_what_is_coming_up() {
+        panel.longGuide = true
+        signedIn()
+        val account = app.repo.account!!
+        val news = app.repo.db.items(Kind.LIVE, "1", false, null)        // channels 1, 3, 5 ...
+        Playlist.channels(account, "ts", news, 0, "News", Playlist.category("1"))
+        val controller = Robolectric.buildActivity(PlayerActivity::class.java).setup()
+        val a = controller.get()
+        val listPanel = a.findViewById<View>(R.id.channelPanel)
+        val list = a.findViewById<VerticalGridView>(R.id.channelList)
+        val cats = a.findViewById<VerticalGridView>(R.id.categoryList)
+        val heading = a.findViewById<TextView>(R.id.channelTitle)
+        val card = a.findViewById<View>(R.id.channelGuide)
+        fun key(code: Int) {
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        }
+        fun line(box: android.view.ViewGroup, i: Int) = ((box.getChildAt(i) as android.view.ViewGroup).getChildAt(1) as TextView).text.toString()
+        fun name(grid: VerticalGridView, i: Int) = grid.findViewHolderForAdapterPosition(i)?.itemView?.findViewById<TextView>(R.id.name)?.text?.toString()
+
+        // The banner lists the five programmes after the one that is on.
+        val upcoming = a.findViewById<android.view.ViewGroup>(R.id.upcomingList)
+        waitFor("coming up in the banner") { upcoming.childCount == 5 }
+        assertEquals(View.VISIBLE, a.findViewById<View>(R.id.upcoming).visibility)
+        assertTrue(a.findViewById<TextView>(R.id.now).text.contains("Evening News"))
+        assertEquals(listOf("Weather", "Quiz Hour", "Documentary", "Football", "Late Film"), (0..4).map { line(upcoming, it) })
+
+        // LEFT: the channels of the category being watched, with a guide card for the highlighted one.
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(View.VISIBLE, listPanel.visibility)
+        assertEquals("News", heading.text.toString())
+        assertEquals("25", a.findViewById<TextView>(R.id.channelCount).text.toString())
+        waitFor("channel rows") { name(list, 0) == "Channel 1 SD" && list.hasFocus() }
+        waitFor("guide card") { card.visibility == View.VISIBLE && a.findViewById<TextView>(R.id.guideNow).text.contains("Evening News") }
+        assertEquals("Channel 1 SD", a.findViewById<TextView>(R.id.guideChannel).text.toString())
+        val cardNext = a.findViewById<android.view.ViewGroup>(R.id.guideNext)
+        assertEquals(listOf("Weather", "Quiz Hour", "Documentary", "Football", "Late Film"), (0..4).map { line(cardNext, it) })
+
+        // LEFT again: the categories, with the one being watched marked.
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        waitFor("categories") { cats.visibility == View.VISIBLE && cats.hasFocus() && name(cats, 0) != null }
+        assertEquals("Categories", heading.text.toString())
+        assertEquals(View.GONE, list.visibility)
+        assertEquals(View.GONE, card.visibility)
+        val names = (0 until cats.adapter!!.itemCount).map { name(cats, it) }
+        assertEquals(listOf("All channels", "News", "Sports"), names.filter { it != "Recently watched" })
+        assertTrue(cats.findViewHolderForAdapterPosition(names.indexOf("News"))!!.itemView.isActivated)
+        assertEquals(names.indexOf("News"), cats.selectedPosition)
+
+        // BACK from the categories returns to the channels; it does not close the list or the player.
+        key(KeyEvent.KEYCODE_BACK)
+        assertEquals(View.VISIBLE, listPanel.visibility)
+        assertEquals(View.VISIBLE, list.visibility)
+        assertEquals("News", heading.text.toString())
+
+        // Opening another category shows its channels while the first one keeps playing.
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        waitFor("categories again") { cats.visibility == View.VISIBLE && name(cats, names.indexOf("Sports")) == "Sports" }
+        cats.findViewHolderForAdapterPosition(names.indexOf("Sports"))!!.itemView.performClick()
+        waitFor("sports channels") { heading.text.toString() == "Sports" && list.adapter!!.itemCount == 25 && name(list, 1) == "Channel 4 HD" }
+        assertEquals(View.VISIBLE, list.visibility)
+        assertEquals(1001, Playlist.current().streamId)
+        assertEquals("News", Playlist.label)
+        assertTrue(!list.findViewHolderForAdapterPosition(0)!!.itemView.isActivated)
+
+        // Picking one of them makes that category the one being watched.
+        list.findViewHolderForAdapterPosition(1)!!.itemView.performClick()
+        assertEquals(View.GONE, listPanel.visibility)
+        assertEquals(1004, Playlist.current().streamId)
+        assertEquals("Sports", Playlist.label)
+        assertEquals(Playlist.category("2"), Playlist.tag)
+        assertEquals(25, Playlist.size)
+        assertEquals("4   Channel 4 HD", a.findViewById<TextView>(R.id.title).text.toString())
+        key(KeyEvent.KEYCODE_DPAD_UP)                      // channel up now moves within Sports
+        assertEquals(1006, Playlist.current().streamId)
+
+        // Looking through a category and closing the list without picking changes nothing.
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        waitFor("list on the playing channel") { list.findViewHolderForAdapterPosition(2)?.itemView?.isActivated == true }
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        waitFor("categories a third time") { cats.visibility == View.VISIBLE && cats.hasFocus() }
+        cats.selectedPosition = names.indexOf("All channels")
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)                   // RIGHT opens a category too
+        waitFor("every channel") { heading.text.toString() == "All channels" && list.adapter!!.itemCount == 50 }
+        key(KeyEvent.KEYCODE_BACK)
+        assertEquals(View.GONE, listPanel.visibility)
+        assertEquals(View.GONE, card.visibility)
+        assertEquals("Sports", Playlist.label)
+        assertEquals(1006, Playlist.current().streamId)
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals("Sports", heading.text.toString())
+        assertEquals(25, list.adapter!!.itemCount)
+        assertTrue(!a.isFinishing)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun items_can_be_removed_from_continue_watching() {
+        signedIn()
+        val db = app.repo.db
+        db.saveProgress("m501", 600_000, 5_400_000)
+        db.touchRecent(Kind.SERIES, 900)
+        db.touchRecent(Kind.LIVE, 1005)
+        val a = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+        val row = a.findViewById<HorizontalGridView>(R.id.recent)
+        val hint = a.findViewById<View>(R.id.recentRemove)
+        waitFor("three cards") { row.adapter!!.itemCount == 3 && row.findViewHolderForAdapterPosition(2) != null }
+        assertEquals(View.VISIBLE, hint.visibility)
+        fun card(i: Int) = row.findViewHolderForAdapterPosition(i)!!.itemView
+        fun option(i: Int) = dialogOption(i).findViewById<TextView>(R.id.name).text.toString()
+
+        // Hold OK on the channel.
+        assertTrue(card(2).performLongClick())
+        assertEquals("Channel 5 SD", dialogTitle())
+        assertEquals(listOf("Watch", "Remove from Continue watching"), listOf(option(0), option(1)))
+        dialogOption(1).performClick()
+        waitFor("channel gone") { row.adapter!!.itemCount == 2 }
+        assertEquals(0, db.recentCount(Kind.LIVE))
+
+        // MENU on the movie. Removing it forgets where it was stopped, and the menu says so.
+        waitFor("cards redrawn") { row.findViewHolderForAdapterPosition(0) != null }
+        assertTrue(card(0).requestFocus())
+        a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
+        assertEquals("Test Movie", dialogTitle())
+        assertTrue(ShadowDialog.getLatestDialog().findViewById<TextView>(R.id.message).text.contains("from the beginning"))
+        dialogOption(1).performClick()
+        waitFor("movie gone") { row.adapter!!.itemCount == 1 }
+        assertNull(db.progress("m501"))
+
+        // The last one: the row gives way to the explanation again.
+        waitFor("last card redrawn") { row.findViewHolderForAdapterPosition(0)?.itemView?.findViewById<TextView>(R.id.name)?.text?.toString() == "Test Show" }
+        card(0).performLongClick()
+        dialogOption(1).performClick()
+        waitFor("nothing left") { row.visibility == View.GONE }
+        assertEquals(View.VISIBLE, a.findViewById<View>(R.id.recentHint).visibility)
+        assertEquals(View.GONE, hint.visibility)
+        assertEquals(0, db.recentCount(Kind.SERIES))
+        assertEquals(1, db.count(Kind.SERIES))       // only the shortcut went, not the show
+    }
+
+    @Test
+    fun back_on_home_asks_before_exit_and_exit_ends_the_app() {
+        signedIn()
+        var ended = 0
+        val real = Exit.endProcess
+        Exit.endProcess = { ended++ }
+        try {
+            val a = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+            fun back() {
+                a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+                a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+            }
+            // The end of a BACK press that began on another screen is not a request to leave.
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+            assertNull(dialogTitle())
+            back()
+            assertEquals("Exit Tempo Player?", dialogTitle())
+            assertTrue(!a.isFinishing)
+            assertEquals("Stay", dialogOption(1).findViewById<TextView>(R.id.name).text.toString())
+            dialogOption(1).performClick()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+            assertTrue(!a.isFinishing)
+            assertEquals(0, ended)
+
+            back()
+            dialogOption(0).performClick()
+            assertTrue(a.isFinishing)
+            waitFor("app closed") { ended == 1 }
+
+            // The Exit button on Home does the same without asking.
+            val b = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+            b.findViewById<View>(R.id.exit).performClick()
+            assertTrue(b.isFinishing)
+            waitFor("app closed again") { ended == 2 }
+        } finally {
+            Exit.endProcess = real
+        }
     }
 
     @Test

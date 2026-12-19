@@ -67,6 +67,7 @@ class HomeActivity : ComponentActivity() {
         findViewById<View>(R.id.search).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
         findViewById<View>(R.id.users).setOnClickListener { showUsers() }
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        findViewById<View>(R.id.exit).setOnClickListener { Exit.now(this) }
         findViewById<View>(R.id.live).requestFocus()
 
         findViewById<HorizontalGridView>(R.id.recent).apply {
@@ -85,6 +86,34 @@ class HomeActivity : ComponentActivity() {
         val stale = repo.staleKinds().filter { repo.autoRefresh || repo.lastSync(it) == 0L }
         if (stale.isNotEmpty()) repo.startSync(stale)
         if (updater.shouldAutoCheck()) checkForUpdates(manual = false)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) Exit.closed()
+    }
+
+    private var backDown = false
+
+    /** BACK on the first screen asks before closing the app, rather than leaving it running out of sight. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN) backDown = true
+            else if (event.action == KeyEvent.ACTION_UP && backDown && !event.isCanceled) {
+                backDown = false
+                askToExit()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun askToExit() {
+        panel(
+            "Exit Tempo Player?",
+            listOf(Option("Exit", R.drawable.ic_power) { Exit.now(this) }, Option("Stay") { }),
+            "Exit closes the app completely. Nothing keeps running, and no stream stays open on your account.",
+        )
     }
 
     /** The search button on a remote or keyboard opens search from here too. */
@@ -135,6 +164,7 @@ class HomeActivity : ComponentActivity() {
         recentAdapter.notifyDataSetChanged()
         findViewById<View>(R.id.recent).visibility = if (recents.isEmpty()) View.GONE else View.VISIBLE
         findViewById<View>(R.id.recentHint).visibility = if (recents.isEmpty()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.recentRemove).visibility = if (recents.isEmpty()) View.GONE else View.VISIBLE
 
         status.text = when (state) {
             is SyncState.Running -> "Updating your library… ${state.done} of ${state.total} ${if (state.total == 1) "list" else "lists"} done"
@@ -157,8 +187,41 @@ class HomeActivity : ComponentActivity() {
             return
         }
         val channels = recents.filter { it.item.kind == Kind.LIVE }.map { it.item }
-        Playlist.channels(account, repo.liveFormat, channels, channels.indexOf(r.item))
+        Playlist.channels(account, repo.liveFormat, channels, channels.indexOf(r.item), getString(R.string.recent), Playlist.RECENT)
         Launch.play(this)
+    }
+
+    /** Hold OK, or press MENU, on something under "Continue watching". */
+    private fun recentMenu(position: Int): Boolean {
+        val r = recents.getOrNull(position) ?: return false
+        val movie = r.item.kind == Kind.MOVIE
+        panel(
+            r.item.name,
+            listOf(
+                Option(if (r.item.kind == Kind.LIVE) "Watch" else "Open", R.drawable.ic_play) { open(recents.indexOf(r)) },
+                Option("Remove from Continue watching", R.drawable.ic_hide) { remove(r) },
+            ),
+            if (movie) "Removing it also forgets where you stopped, so the movie starts from the beginning next time." else null,
+        )
+        return true
+    }
+
+    private fun remove(r: Recent) {
+        val at = recents.indexOf(r)
+        if (at < 0) return
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                // A movie is listed because it has a place to resume from; channels and series because they were watched lately.
+                if (r.item.kind == Kind.MOVIE) repo.db.clearProgress("m${r.item.id}") else repo.db.removeRecent(r.item.kind, r.item.id)
+            }
+            render(repo.sync.value)
+            val row = findViewById<HorizontalGridView>(R.id.recent)
+            if (recents.isEmpty()) findViewById<View>(R.id.live).requestFocus()
+            else {
+                row.selectedPosition = at.coerceAtMost(recents.size - 1)
+                row.requestFocus()
+            }
+        }
     }
 
     private fun showUsers() {
@@ -190,6 +253,10 @@ class HomeActivity : ComponentActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val h = Holder(LayoutInflater.from(parent.context).inflate(R.layout.cell_recent, parent, false))
             h.itemView.setOnClickListener { open(h.bindingAdapterPosition) }
+            h.itemView.setOnLongClickListener { recentMenu(h.bindingAdapterPosition) }
+            h.itemView.setOnKeyListener { _, code, ev ->
+                code == KeyEvent.KEYCODE_MENU && ev.action == KeyEvent.ACTION_UP && recentMenu(h.bindingAdapterPosition)
+            }
             h.itemView.liftOnFocus(1.04f)
             return h
         }

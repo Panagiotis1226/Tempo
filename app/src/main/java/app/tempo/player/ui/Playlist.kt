@@ -18,6 +18,8 @@ object Playlist {
         internal val idAt: ((Int) -> Int)?,
         val streamId: Int,
         val owner: Int,
+        internal val label: String,
+        internal val tag: String,
     )
 
     var size = 0
@@ -26,6 +28,19 @@ object Playlist {
     private var provider: (Int) -> PlayEntry = { throw IndexOutOfBoundsException() }
     private var idAt: ((Int) -> Int)? = null
 
+    /** What the list is, in words ("Sports"), for the heading of the channel list over the picture. Empty when unknown. */
+    var label = ""
+        private set
+
+    /** Which list it is: [ALL], [FAVOURITES], [RECENT], [category] or empty for anything else (search results, say). */
+    var tag = ""
+        private set
+
+    const val ALL = "all"
+    const val FAVOURITES = "fav"
+    const val RECENT = "recent"
+    fun category(id: String) = "cat:$id"
+
     /** The channels watched most recently, newest first, for the "last channel" button. */
     private val watched = ArrayList<State>()
 
@@ -33,7 +48,9 @@ object Playlist {
      * @param idAt a cheap way to read the stream id at a position, so a channel can be found
      *   in a long list without building every entry
      */
-    fun set(size: Int, index: Int, idAt: ((Int) -> Int)? = null, provider: (Int) -> PlayEntry) {
+    fun set(size: Int, index: Int, idAt: ((Int) -> Int)? = null, label: String = "", tag: String = "", provider: (Int) -> PlayEntry) {
+        this.label = label
+        this.tag = tag
         this.size = size
         this.index = index.coerceIn(0, (size - 1).coerceAtLeast(0))
         this.provider = provider
@@ -43,8 +60,8 @@ object Playlist {
     fun single(entry: PlayEntry) = set(1, 0) { entry }
 
     /** A list of live channels, in the order given. */
-    fun channels(account: Account, format: String, list: List<Item>, index: Int) {
-        set(list.size, index, idAt = { list[it].id }) { i ->
+    fun channels(account: Account, format: String, list: List<Item>, index: Int, label: String = "", tag: String = "") {
+        set(list.size, index, idAt = { list[it].id }, label = label, tag = tag) { i ->
             val it = list[i]
             PlayEntry("l${it.id}", it.name, "", XtreamApi.liveUrl(account, it.id, format), it.icon, true, it.id, it.num)
         }
@@ -69,7 +86,7 @@ object Playlist {
         val e = runCatching { current() }.getOrNull() ?: return
         if (!e.live) return
         watched.removeAll { it.streamId == e.streamId || it.owner != owner }
-        watched.add(0, State(size, index, provider, idAt, e.streamId, owner))
+        watched.add(0, State(size, index, provider, idAt, e.streamId, owner, label, tag))
         while (watched.size > 3) watched.removeAt(watched.size - 1)
     }
 
@@ -81,6 +98,8 @@ object Playlist {
         index = state.index
         provider = state.provider
         idAt = state.idAt
+        label = state.label
+        tag = state.tag
     }
 
     fun forgetWatched() = watched.clear()

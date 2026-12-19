@@ -1,11 +1,12 @@
 {
-  "versionCode": 9,
-  "versionName": "1.8",
+  "versionCode": 10,
+  "versionName": "1.9",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "580d527e626e7e5e8be7648bb7aba00f69d85437750c33d1020280a724ef9a43",
+  "sha256": "9448c8cdbedee8da4cd7a0d24e35be5ce3712c036e7084f98168d3ccd6960197",
   "notes": [
-    "Live channels on the hardware video decoder: it now gets one whole picture at a time, like other players, instead of an empty piece before every picture",
-    "Interlaced channels that send each picture as two halves have the halves put together for the hardware decoder",
-    "Stream details in the playback menu (MENU, or hold OK on live TV): codec, picture size, decoder in use and dropped pictures"
+    "Live TV: the channel banner (OK) lists the five programmes coming up, and the channel list shows the same for the highlighted channel",
+    "Channel list over the video: press LEFT again to pick another category without stopping what is playing",
+    "Continue watching: hold OK on an item to remove it",
+    "Exit on the Home screen, or BACK there, closes the app completely"
   ]
 }

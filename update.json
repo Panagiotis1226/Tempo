@@ -1,10 +1,10 @@
 {
-  "versionCode": 13,
-  "versionName": "2.0.1",
+  "versionCode": 14,
+  "versionName": "2.0.2",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "86933a77617f1cf91594f126de66ccfa211ee8feb0fd127a339cdb1a0cf82846",
+  "sha256": "79b4a334c3d28310de3bdd7829fe05b1091949585b7924325c12d928334a2253",
   "notes": [
-    "New starting settings, used until you choose your own: 12-hour clock, lists refreshed every 6 hours, cache cleared every 3 days",
-    "Anything you have already set in Settings stays as you set it"
+    "Edit a saved user: change the server address, username or password without removing it (Settings, Account, Edit this user)",
+    "Favourites, resume positions, locks and hidden categories are kept when you do"
   ]
 }

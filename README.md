@@ -33,7 +33,7 @@ Vega OS (for example the Fire TV Stick 4K Select) cannot install apps from outsi
 3. In Downloader, enter this address, then choose Install:
 
    ```
-   https://github.com/Panagiotis1226/Tempo/releases/latest/download/TempoPlayer.apk
+   https://raw.githubusercontent.com/Panagiotis1226/Tempo/main/releases/TempoPlayer.apk
    ```
 
 After that the app keeps itself up to date. The first time it updates, the TV asks you to
@@ -64,8 +64,10 @@ and hands it to the system installer, which asks the user before installing.
 To publish a version:
 
 1. Raise `versionCode` and `versionName` in `app/build.gradle.kts` and build the release.
-2. Create a GitHub release tagged `v<versionName>` with the APK attached as `TempoPlayer.apk`.
-3. Update `versionCode`, `versionName`, `url`, `sha256` and `notes` in `update.json` and push.
+2. Replace `releases/TempoPlayer.apk` with the new build.
+3. Update `versionCode`, `versionName`, `sha256` and `notes` in `update.json`, and push both
+   files together. `url` may be a file path beside `update.json`, as it is now, or a full
+   address such as a GitHub release asset.
 
 A fork that publishes its own builds should point `UPDATE_URL` in `app/build.gradle.kts` (or
 `-PupdateUrl=...`) at its own `update.json`. An empty value turns the updater off.

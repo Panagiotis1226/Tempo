@@ -19,8 +19,9 @@ captures/
 *.keystore
 keystore.properties
 
-# Built packages. Releases are published on GitHub Releases, not in the tree.
+# Built packages, except the published one that the install link and the updater download.
 *.apk
+!releases/TempoPlayer.apk
 *.aab
 *.ap_
 *.dex

@@ -1,12 +1,11 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5",
+  "versionCode": 7,
+  "versionName": "1.6",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "d4d195c431980e355a5160f1882c2d88a25d334a051a7c4a2313c6f84bb243b7",
+  "sha256": "7b5ddcfb431fec6dbfca6d605129e0878135d25c0787ba1fcacd0a38bd1f264b",
   "notes": [
-    "New playback settings: buffer size, video decoder, picture size, audio and subtitle language",
-    "User-Agent can be changed in Settings",
-    "Choose how old lists get before they refresh",
-    "Search when choosing which categories to show"
+    "Search across Live TV, Movies and Series from the Home screen",
+    "Search words can be typed in any order",
+    "Fixed the title of the selected card in Continue watching"
   ]
 }

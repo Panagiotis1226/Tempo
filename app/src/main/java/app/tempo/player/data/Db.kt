@@ -145,6 +145,9 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         private var pos = 0
         private var inBatch = 0
 
+        /** Rows written so far. */
+        val size: Int get() = pos
+
         init {
             purge(staging)
         }
@@ -217,6 +220,9 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
     // and not once per item.
     private fun notHidden(kind: Int, column: String = "i.cat") = " AND $column NOT IN (SELECT cat FROM hidden WHERE kind=$kind)"
     private fun notLocked(kind: Int, column: String = "i.cat") = " AND $column NOT IN (SELECT cat FROM lock WHERE kind=$kind)"
+
+    /** Every row of the list in use, hidden and locked categories included. */
+    fun stored(kind: Int): Int = scalar("SELECT COUNT(*) FROM item WHERE kind=${slot(kind)}")
 
     fun count(kind: Int, hideLocked: Boolean = false): Int =
         scalar("SELECT COALESCE(SUM(n), 0) FROM tally WHERE kind=$kind" + notHidden(kind, "cat") + (if (hideLocked) notLocked(kind, "cat") else ""))

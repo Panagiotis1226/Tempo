@@ -15,6 +15,12 @@ class FakePanel(private val channels: Int = 50, private val quirks: Boolean = fa
     @Volatile
     var longGuide = false
 
+    /** How many more times an action is answered with HTTP 500; -1 for every time. */
+    val failing = HashMap<String, Int>()
+
+    /** Actions answered with nothing at all, as an overloaded panel does. */
+    val blank = HashSet<String>()
+
     /** The User-Agent each path was last asked for with. */
     val agents = HashMap<String, String>()
 
@@ -46,6 +52,14 @@ class FakePanel(private val channels: Int = 50, private val quirks: Boolean = fa
         val ok = u.queryParameter("username") == "demo" && u.queryParameter("password") == "demo"
         val action = u.queryParameter("action")
         if (!ok) return json("""{"user_info":{"auth":0}}""")
+        synchronized(failing) {
+            val left = failing[action] ?: 0
+            if (left != 0) {
+                if (left > 0) failing[action!!] = left - 1
+                return MockResponse().setResponseCode(500)
+            }
+            if (action in blank) return MockResponse().setBody("")
+        }
         if (action == null) return json(
             """{"user_info":{"username":"demo","password":"demo","message":"","auth":1,"status":"Active",
                "exp_date":"1893456000","is_trial":"0","active_cons":"0","created_at":"1700000000",

@@ -18,6 +18,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.RecyclerView
 import app.tempo.player.R
 import app.tempo.player.data.Item
+import app.tempo.player.App
 import app.tempo.player.data.Kind
 import app.tempo.player.data.LastEpisode
 import app.tempo.player.data.PlayEntry
@@ -92,6 +93,7 @@ class HomeActivity : ComponentActivity() {
         val stale = repo.staleKinds().filter { repo.autoRefresh || repo.lastSync(it) == 0L }
         if (stale.isNotEmpty()) repo.startSync(stale)
         if (updater.shouldAutoCheck()) checkForUpdates(manual = false)
+        (application as App).tidyCacheInBackground()
     }
 
     override fun onDestroy() {
@@ -177,7 +179,8 @@ class HomeActivity : ComponentActivity() {
         findViewById<View>(R.id.recentRemove).visibility = if (recents.isEmpty()) View.GONE else View.VISIBLE
 
         status.text = when (state) {
-            is SyncState.Running -> "Updating your library… ${state.done} of ${state.total} ${if (state.total == 1) "list" else "lists"} done"
+            is SyncState.Running -> (if (state.now >= 0) "Updating ${Kind.name(state.now)}… " else "Updating your library… ") +
+                "${state.done} of ${state.total} ${if (state.total == 1) "list" else "lists"} done"
             is SyncState.Failed -> "Could not update: ${state.message}"
             SyncState.Idle -> if (repo.lastSync > 0) {
                 "Library updated " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(repo.lastSync))

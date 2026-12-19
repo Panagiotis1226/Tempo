@@ -64,7 +64,16 @@ class SettingsActivity : ComponentActivity() {
         list.requestFocus()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                repo.sync.combine(repo.version) { s, _ -> s }.collect { build() }   // refresh times change as lists land
+                var was = repo.sync.value
+                repo.sync.combine(repo.version) { s, _ -> s }.collect { s ->
+                    build()      // refresh times change as lists land
+                    // A refresh asked for here says how it ended, since a list can fail while the others arrive.
+                    if (refreshAsked && was is SyncState.Running && s !is SyncState.Running) {
+                        refreshAsked = false
+                        toast(if (s is SyncState.Failed) "Could not refresh: ${s.message}" else "Refresh finished")
+                    }
+                    was = s
+                }
             }
         }
     }
@@ -78,7 +87,13 @@ class SettingsActivity : ComponentActivity() {
 
     private fun stamp(kind: Int): String {
         val at = repo.lastSync(kind)
-        if (repo.sync.value is SyncState.Running && at == 0L) return "Updating…"
+        val state = repo.sync.value
+        if (state is SyncState.Running) {
+            if (state.now == kind) return "Downloading…"
+            if (kind in state.queued) return "Waiting…"
+            if (at == 0L) return "Updating…"
+        }
+        if (repo.lastSyncError(kind) != null) return "Failed"
         if (at == 0L) return "Never updated"
         val sameDay = DateFormat.getDateInstance().format(Date(at)) == DateFormat.getDateInstance().format(Date())
         return "Updated " + if (sameDay) repo.clock().format(Date(at)) else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(at))
@@ -86,9 +101,25 @@ class SettingsActivity : ComponentActivity() {
 
     private fun onOff(on: Boolean) = if (on) "On" else "Off"
 
+    private var refreshAsked = false
+
     private fun refresh(kinds: List<Int>, what: String) {
+        refreshAsked = true
         repo.startSync(kinds)
         toast("Refreshing $what…")
+    }
+
+    /** What a refresh row explains, with the reason the last attempt failed when it did. */
+    private fun refreshHelp(kind: Int, text: String): String {
+        val reason = repo.lastSyncError(kind) ?: return text
+        val at = repo.lastSync(kind)
+        val kept = if (at == 0L) "" else " The list from ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(at))} is still in use."
+        return "The last refresh failed: $reason.$kept Press OK to try again.\n\n$text"
+    }
+
+    private fun progress(): String {
+        val s = repo.sync.value
+        return if (s is SyncState.Running) "${s.done} of ${s.total} done" else ""
     }
 
     private var hiddenTotal = 0
@@ -156,10 +187,10 @@ class SettingsActivity : ComponentActivity() {
         val shift = repo.epgShift
         val out = ArrayList<Row>()
         out += Row("Library")
-        out += Row("Refresh Live TV", stamp(Kind.LIVE), "Downloads the channel list again. Movies and series are left alone.") { refresh(listOf(Kind.LIVE), "Live TV") }
-        out += Row("Refresh Movies", stamp(Kind.MOVIE), "Downloads the movie list again. Live TV and series are left alone.") { refresh(listOf(Kind.MOVIE), "Movies") }
-        out += Row("Refresh Series", stamp(Kind.SERIES), "Downloads the series list again. Live TV and movies are left alone.") { refresh(listOf(Kind.SERIES), "Series") }
-        out += Row("Refresh everything", "", "Downloads all three lists again.") { refresh(Repo.ALL, "everything") }
+        out += Row("Refresh Live TV", stamp(Kind.LIVE), refreshHelp(Kind.LIVE, "Downloads the channel list again. Movies and series are left alone.")) { refresh(listOf(Kind.LIVE), "Live TV") }
+        out += Row("Refresh Movies", stamp(Kind.MOVIE), refreshHelp(Kind.MOVIE, "Downloads the movie list again. Live TV and series are left alone.")) { refresh(listOf(Kind.MOVIE), "Movies") }
+        out += Row("Refresh Series", stamp(Kind.SERIES), refreshHelp(Kind.SERIES, "Downloads the series list again. Live TV and movies are left alone.")) { refresh(listOf(Kind.SERIES), "Series") }
+        out += Row("Refresh everything", progress(), "Downloads all three lists again, one after the other: Live TV, then Movies, then Series. Each row above shows when its list arrives. Big movie and series lists can take a few minutes; keep the app open until they are done.") { refresh(Repo.ALL, "everything") }
         out += Row("Refresh when the app opens", onOff(repo.autoRefresh), "When on, any list older than ${Choices.refresh(repo.refreshHours)} is refreshed in the background as the app starts. When off, lists only change when you refresh them.") {
             repo.autoRefresh = !repo.autoRefresh; build()
         }
@@ -233,6 +264,14 @@ class SettingsActivity : ComponentActivity() {
         }
         out += Row("Storage")
         out += Row("Clear cache", megabytes(cacheBytes), "Deletes the channel logos, posters and update files this app has stored to save time, and forgets the guide it has in memory. Use it when pictures look wrong or the device is short of space. Lists, favourites, resume positions and settings are kept. To download the lists themselves again, use Refresh everything.") { confirmClearCache() }
+        out += Row("Clear cache automatically", Choices.cacheDays(repo.cacheClearDays), "Clears the cache by itself this often, when the app is opened. Only stored pictures and old update files go; nothing you would miss.") {
+            val now = repo.cacheClearDays
+            panel("Clear cache automatically", Choices.CACHE_DAYS.map { (d, label) -> Option(label, checked = d == now) { repo.cacheClearDays = d; build() } })
+        }
+        out += Row("Clear cache when it passes", Choices.cacheLimit(repo.cacheLimitMb), "Clears the cache by itself as soon as it is larger than this, checked when the app is opened and each time you come back to the Home screen. With no limit, stored pictures still stop at 150 MB and the oldest make way for new ones.") {
+            val now = repo.cacheLimitMb
+            panel("Clear cache when it passes", Choices.CACHE_MB.map { (mb, label) -> Option(label, checked = mb == now) { repo.cacheLimitMb = mb; build() } })
+        }
         out += Row("Account")
         val a = repo.account
         if (a != null) {

@@ -4,6 +4,12 @@ object Kind {
     const val LIVE = 0
     const val MOVIE = 1
     const val SERIES = 2
+
+    fun name(kind: Int): String = when (kind) {
+        LIVE -> "Live TV"
+        MOVIE -> "Movies"
+        else -> "Series"
+    }
 }
 
 data class Account(

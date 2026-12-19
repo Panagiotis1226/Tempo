@@ -22,6 +22,15 @@ object Choices {
 
     val REFRESH_HOURS = listOf(6 to "6 hours", 12 to "12 hours", 24 to "1 day", 72 to "3 days", 168 to "1 week")
 
+    val CACHE_DAYS = listOf(0 to "Never", 1 to "Every day", 3 to "Every 3 days", 7 to "Every week", 30 to "Every month")
+
+    fun cacheDays(days: Int): String = CACHE_DAYS.firstOrNull { it.first == days }?.second ?: "Every $days days"
+
+    // The picture store never grows past 150 MB whatever is chosen, so larger limits would do nothing.
+    val CACHE_MB = listOf(0 to "No limit", 25 to "25 MB", 50 to "50 MB", 100 to "100 MB")
+
+    fun cacheLimit(mb: Int): String = CACHE_MB.firstOrNull { it.first == mb }?.second ?: "$mb MB"
+
     fun refresh(hours: Int): String = REFRESH_HOURS.firstOrNull { it.first == hours }?.second ?: "$hours hours"
 
     fun buffer(value: Int): String = when (value) {

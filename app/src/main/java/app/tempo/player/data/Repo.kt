@@ -22,8 +22,9 @@ import java.util.Locale
 
 sealed class SyncState {
     object Idle : SyncState()
-    /** [done] of [total] lists are in. */
-    data class Running(val done: Int, val total: Int = 3) : SyncState()
+    /** [done] of [total] lists are in; [now] is the list being downloaded and [queued] the ones still to come. */
+    data class Running(val done: Int, val total: Int = 3, val now: Int = -1, val queued: List<Int> = emptyList()) : SyncState()
+    /** At least one list could not be downloaded; [message] says which and why. Lists that did arrive are in use. */
     data class Failed(val message: String) : SyncState()
 }
 
@@ -160,7 +161,7 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         accounts = accounts.filter { it.id != a.id }
         val next = accounts.firstOrNull()
         saveAccounts(accounts, next?.id)
-        prefs.edit().apply { for (k in ALL) remove(syncKey(a.id, k)) }.apply()
+        prefs.edit().apply { for (k in ALL) { remove(syncKey(a.id, k)); remove(errorKey(a.id, k)) } }.apply()
         if (fixedDb != null) {
             scope.launch { fixedDb.clearAll() }
         } else {
@@ -226,6 +227,23 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
             prefs.edit().putInt("epg_shift", value).apply()
             synchronized(epgCache) { epgCache.clear() }
         }
+
+    /** Days between automatic clear-outs of the cache; 0 for never. */
+    var cacheClearDays: Int
+        get() = prefs.getInt("cache_clear_days", 0)
+        set(value) {
+            // The count starts when the option is switched on, not from a clear-out long ago.
+            prefs.edit().putInt("cache_clear_days", value).putLong("cache_cleared_at", System.currentTimeMillis()).apply()
+        }
+
+    /** The cache is cleared when it grows past this many megabytes; 0 for no limit. */
+    var cacheLimitMb: Int
+        get() = prefs.getInt("cache_limit_mb", 0)
+        set(value) = prefs.edit().putInt("cache_limit_mb", value).apply()
+
+    var cacheClearedAt: Long
+        get() = prefs.getLong("cache_cleared_at", 0)
+        set(value) = prefs.edit().putLong("cache_cleared_at", value).apply()
 
     var autoRefresh: Boolean
         get() = prefs.getBoolean("auto_refresh", true)
@@ -304,6 +322,16 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
 
     // ------------------------------------------------------------------ catalogue refresh
     private fun syncKey(id: Int, kind: Int) = "synced_${id}_$kind"
+    private fun errorKey(id: Int, kind: Int) = "sync_error_${id}_$kind"
+
+    /** Why the last attempt at this list failed; null when it worked, or was never made. */
+    fun lastSyncError(kind: Int): String? = prefs.getString(errorKey(account?.id ?: 0, kind), null)
+
+    /**
+     * Pauses before a list that failed is asked for again. Providers commonly refuse or cut off a
+     * big download that follows straight after another one, and answer it a little later.
+     */
+    var retryPauses = longArrayOf(4_000, 15_000)
 
     fun lastSync(kind: Int): Long = prefs.getLong(syncKey(account?.id ?: 0, kind), 0)
 
@@ -340,27 +368,59 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
     }
 
     private suspend fun runBatch(a: Account, target: Db, kinds: List<Int>) {
-        _sync.value = SyncState.Running(0, kinds.size)
-        var done = 0
-        val failures = ArrayList<String>()
+        val order = kinds.distinct().sorted()
+        val reasons = LinkedHashMap<Int, String>()
         // One list at a time, Live TV first, on a thread that gives way to the screen. Three
         // lists side by side kept a TV stick's processor and storage busy enough that every
         // screen waited on them; in turn, each list is usable as soon as it lands.
         withContext(syncThread) {
-            for (kind in kinds.distinct().sorted()) {
-                try {
-                    importKind(a, target, kind)
-                    prefs.edit().putLong(syncKey(a.id, kind), System.currentTimeMillis()).apply()
-                } catch (e: Exception) {
-                    failures.add(e.message ?: e.javaClass.simpleName)
+            var todo = order
+            for (round in 0..retryPauses.size) {
+                val failed = ArrayList<Int>()
+                for ((i, kind) in todo.withIndex()) {
+                    val done = order.size - todo.size + i - failed.size
+                    _sync.value = SyncState.Running(done.coerceAtLeast(0), order.size, kind, todo.drop(i + 1))
+                    val reason = try {
+                        importKind(a, target, kind)
+                        null
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        reasonFor(e)
+                    }
+                    if (reason == null) {
+                        reasons.remove(kind)
+                        prefs.edit().putLong(syncKey(a.id, kind), System.currentTimeMillis()).remove(errorKey(a.id, kind)).apply()
+                    } else {
+                        reasons[kind] = reason
+                        failed.add(kind)
+                        prefs.edit().putString(errorKey(a.id, kind), reason).apply()
+                    }
+                    _version.value = _version.value + 1
+                    _changed.tryEmit(kind)
                 }
-                done++
-                _sync.value = SyncState.Running(done, kinds.size)
-                _version.value = _version.value + 1
-                _changed.tryEmit(kind)
+                // When nothing at all came through, the provider is down or the device is offline:
+                // waiting would only delay saying so. When some lists arrived, the rest are worth
+                // another go after a pause.
+                if (failed.isEmpty() || failed.size == order.size || round == retryPauses.size) break
+                _sync.value = SyncState.Running(order.size - failed.size, order.size, -1, failed)
+                kotlinx.coroutines.delay(retryPauses[round])
+                todo = failed
             }
         }
-        _sync.value = if (failures.size == kinds.size) SyncState.Failed(failures.first()) else SyncState.Idle
+        _sync.value = when {
+            reasons.isEmpty() -> SyncState.Idle
+            // Everything failed the same way: the reason alone says it.
+            reasons.size == order.size && reasons.values.toSet().size == 1 -> SyncState.Failed(reasons.values.first())
+            else -> SyncState.Failed(reasons.entries.joinToString(", ") { "${Kind.name(it.key)} (${it.value})" })
+        }
+    }
+
+    private fun reasonFor(e: Exception): String = when (e) {
+        is java.net.SocketTimeoutException -> "the provider took too long to answer"
+        is java.net.UnknownHostException -> "the provider's address could not be found"
+        is java.net.ConnectException -> "could not connect to the provider"
+        else -> e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
     }
 
     private fun importKind(a: Account, target: Db, kind: Int) {
@@ -394,6 +454,12 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         } catch (e: Exception) {
             imp.abort()
             throw e
+        }
+        // A provider that is overloaded sometimes answers with nothing at all. That is not taken
+        // to mean the list is now empty: the one already here is kept and the refresh counts as failed.
+        if (imp.size == 0 && target.stored(kind) > 0) {
+            imp.abort()
+            throw XtreamException("the provider sent an empty list")
         }
         imp.commit(cats)
     }

@@ -1010,6 +1010,112 @@ class ScreensTest {
     }
 
     @Test
+    fun settings_say_which_list_could_not_be_refreshed() {
+        signedIn()
+        app.repo.retryPauses = longArrayOf(20, 20)
+        synchronized(panel.failing) { panel.failing["get_series"] = -1 }
+        val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        val list = a.findViewById<VerticalGridView>(R.id.list)
+        fun rowOf(title: String): Int {
+            for (i in 0 until list.adapter!!.itemCount) {
+                list.selectedPosition = i
+                waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
+                if (list.findViewHolderForAdapterPosition(i)!!.itemView.findViewById<TextView>(R.id.name).text.toString() == title) return i
+            }
+            throw AssertionError("no row called $title")
+        }
+        fun value(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.findViewById<TextView>(R.id.value).text.toString()
+
+        assertTrue(value("Refresh Series").startsWith("Updated"))
+        list.findViewHolderForAdapterPosition(rowOf("Refresh everything"))!!.itemView.performClick()
+        waitFor("the refresh to end") { app.repo.sync.value is app.tempo.player.data.SyncState.Failed }
+        waitFor("the series row to say so") { value("Refresh Series") == "Failed" }
+        assertTrue(value("Refresh Live TV").startsWith("Updated"))
+        assertTrue(value("Refresh Movies").startsWith("Updated"))
+        // The reason is in the explanation beside the list, and in a message when the refresh ends.
+        list.selectedPosition = rowOf("Refresh Series")
+        waitFor("the reason") { a.findViewById<TextView>(R.id.help).text.startsWith("The last refresh failed: HTTP 500 for get_series.") }
+        assertEquals("Could not refresh: Series (HTTP 500 for get_series)", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+
+        // It works the next time, and the row is back to a time.
+        synchronized(panel.failing) { panel.failing.clear() }
+        list.findViewHolderForAdapterPosition(rowOf("Refresh Series"))!!.itemView.performClick()
+        waitFor("series refreshed") { value("Refresh Series").startsWith("Updated") }
+        waitFor("said so") { org.robolectric.shadows.ShadowToast.getTextOfLatestToast() == "Refresh finished" }
+    }
+
+    @Test
+    fun cache_is_cleared_by_itself_after_the_chosen_time_or_size() {
+        signedIn()
+        val repo = app.repo
+        val tempo = app as App
+        val day = 24 * 60 * 60 * 1000L
+        val junk = java.io.File(app.cacheDir, "leftover.tmp")
+        fun fill(bytes: Int) = junk.writeBytes(ByteArray(bytes))
+
+        // Off unless chosen.
+        fill(3_000_000)
+        assertFalse(tempo.tidyCache())
+        assertTrue(junk.exists())
+
+        // By size: nothing happens under the limit, everything goes over it.
+        repo.cacheLimitMb = 25
+        assertFalse(tempo.tidyCache())
+        fill(26_000_000)
+        assertTrue(tempo.tidyCache())
+        assertFalse(junk.exists())
+        assertTrue(tempo.cacheSize() < 100_000)
+        repo.cacheLimitMb = 0
+
+        // By time: counted from when the option was switched on.
+        fill(3_000_000)
+        repo.cacheClearDays = 7
+        val start = System.currentTimeMillis()
+        assertFalse(tempo.tidyCache(start + 6 * day))
+        assertTrue(junk.exists())
+        // An update downloaded a moment ago is waiting to be installed and is left; an old one goes.
+        val updates = java.io.File(app.cacheDir, "updates").apply { mkdirs() }
+        val fresh = java.io.File(updates, "tempo-12.apk").apply { writeBytes(ByteArray(1000)) }
+        assertTrue(tempo.tidyCache(start + 8 * day))
+        assertFalse(junk.exists())
+        assertTrue(fresh.exists())
+        assertTrue(repo.cacheClearedAt >= start)
+        fresh.setLastModified(start - 3 * day)
+        repo.cacheClearedAt = start - 8 * day
+        assertTrue(tempo.tidyCache())
+        assertFalse(fresh.exists())
+        // Favourites, the library and the user are not cache.
+        assertEquals(50, repo.db.count(Kind.LIVE))
+        assertNotNull(repo.account)
+        repo.cacheClearDays = 0
+
+        // Both are ordinary choices in Settings.
+        val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        val list = a.findViewById<VerticalGridView>(R.id.list)
+        fun rowOf(title: String): Int {
+            for (i in 0 until list.adapter!!.itemCount) {
+                list.selectedPosition = i
+                waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
+                if (list.findViewHolderForAdapterPosition(i)!!.itemView.findViewById<TextView>(R.id.name).text.toString() == title) return i
+            }
+            throw AssertionError("no row called $title")
+        }
+        fun value(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.findViewById<TextView>(R.id.value).text.toString()
+        fun open(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.performClick()
+        assertEquals("Never", value("Clear cache automatically"))
+        open("Clear cache automatically")
+        assertEquals("Every week", dialogOption(3).findViewById<TextView>(R.id.name).text.toString())
+        dialogOption(3).performClick()
+        assertEquals(7, repo.cacheClearDays)
+        assertEquals("Every week", value("Clear cache automatically"))
+        assertEquals("No limit", value("Clear cache when it passes"))
+        open("Clear cache when it passes")
+        dialogOption(2).performClick()
+        assertEquals(50, repo.cacheLimitMb)
+        assertEquals("50 MB", value("Clear cache when it passes"))
+    }
+
+    @Test
     fun settings_show_and_change_the_new_options() {
         signedIn()
         val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()

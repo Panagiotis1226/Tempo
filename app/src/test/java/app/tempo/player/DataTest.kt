@@ -255,6 +255,61 @@ class DataTest {
     }
 
     @Test
+    fun a_list_that_fails_is_tried_again_and_the_reason_is_kept() = runBlocking {
+        val p = panel()
+        val r = repo()
+        r.retryPauses = longArrayOf(20, 20)
+        r.login(p.url, "demo", "demo")
+        fun asked(action: String) = synchronized(p.paths) { p.paths.count { it.contains("action=$action&") || it.endsWith("action=$action") } }
+        fun fail(action: String, times: Int) = synchronized(p.failing) { p.failing[action] = times }
+
+        // The movie list is refused once, straight after Live TV: it is asked for again and arrives.
+        fail("get_vod_streams", 1)
+        r.sync()
+        assertEquals(SyncState.Idle, r.sync.value)
+        assertEquals(2, asked("get_vod_streams"))
+        assertEquals(1, asked("get_live_streams"))          // what arrived is not downloaded twice
+        assertEquals(1, r.db.count(Kind.MOVIE))
+        assertNull(r.lastSyncError(Kind.MOVIE))
+        assertTrue(r.staleKinds().isEmpty())
+        val firstSeries = r.lastSync(Kind.SERIES)
+
+        // Series keep failing: Live TV and Movies are refreshed, and the state says what was not.
+        Thread.sleep(5)
+        fail("get_series", -1)
+        r.sync()
+        val state = r.sync.value
+        assertTrue(state.toString(), state is SyncState.Failed && state.message == "Series (HTTP 500 for get_series)")
+        assertEquals(1 + 3, asked("get_series"))            // the first time, then twice more after a pause
+        assertEquals("HTTP 500 for get_series", r.lastSyncError(Kind.SERIES))
+        assertNull(r.lastSyncError(Kind.LIVE))
+        assertEquals(firstSeries, r.lastSync(Kind.SERIES))  // its date still says when it last worked
+        assertTrue(r.lastSync(Kind.MOVIE) > firstSeries)
+        assertEquals(1, r.db.count(Kind.SERIES))            // and the list from then is still there
+
+        // Nothing gets through at all: said at once, with the one reason, and no waiting to retry.
+        fail("get_live_streams", -1); fail("get_vod_streams", -1)
+        val before = asked("get_live_streams") + asked("get_vod_streams") + asked("get_series")
+        r.sync()
+        assertEquals(before + 3, asked("get_live_streams") + asked("get_vod_streams") + asked("get_series"))
+        assertTrue(r.sync.value.toString(), (r.sync.value as SyncState.Failed).message.startsWith("Live TV (HTTP 500"))
+        assertEquals(50, r.db.count(Kind.LIVE))
+
+        // An empty answer is not taken for an empty list.
+        synchronized(p.failing) { p.failing.clear(); p.blank.add("get_vod_streams") }
+        r.sync()
+        assertEquals("Movies (the provider sent an empty list)", (r.sync.value as SyncState.Failed).message)
+        assertEquals(1, r.db.count(Kind.MOVIE))
+        assertNull(r.lastSyncError(Kind.SERIES))            // series came through this time
+
+        // Once it works again the reason is forgotten.
+        synchronized(p.failing) { p.blank.clear() }
+        r.sync(listOf(Kind.MOVIE))
+        assertEquals(SyncState.Idle, r.sync.value)
+        assertNull(r.lastSyncError(Kind.MOVIE))
+    }
+
+    @Test
     fun one_section_can_be_refreshed_on_its_own() = runBlocking {
         val p = panel()
         val r = repo()

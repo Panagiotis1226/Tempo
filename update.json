@@ -1,11 +1,14 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6",
+  "versionCode": 8,
+  "versionName": "1.7",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "7b5ddcfb431fec6dbfca6d605129e0878135d25c0787ba1fcacd0a38bd1f264b",
+  "sha256": "f49c2939a8dce6660f6b2279644c9df86a7c44f1b1437372a7bc0e402db650d7",
   "notes": [
-    "Search across Live TV, Movies and Series from the Home screen",
-    "Search words can be typed in any order",
-    "Fixed the title of the selected card in Continue watching"
+    "Much faster Home, categories and long lists on big libraries",
+    "Subtitles and audio tracks can be picked while watching: press MENU, or hold OK on live TV",
+    "Continue watching now includes series, and keeps your place even if the device loses power",
+    "Catch-up recordings that showed \"unsupported\" are retried in the other forms providers use",
+    "A picture that freezes while the sound carries on is restarted automatically",
+    "Clear cache in Settings, and a fix for the app icon disappearing after an update"
   ]
 }

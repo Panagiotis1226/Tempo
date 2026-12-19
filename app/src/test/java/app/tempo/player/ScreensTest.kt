@@ -600,7 +600,7 @@ class ScreensTest {
         a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
         waitFor("options") { dialogTitle() == "Playback options" }
         val options = ShadowDialog.getLatestDialog().findViewById<android.view.ViewGroup>(R.id.options)
-        val size = options.getChildAt(options.childCount - 2)
+        val size = options.getChildAt(options.childCount - 3)
         assertEquals("Picture size  ·  Zoom", size.findViewById<TextView>(R.id.name).text.toString())
         size.performClick()
         waitFor("picture menu") { dialogTitle() == "Picture size" }
@@ -614,7 +614,7 @@ class ScreensTest {
             a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
             waitFor("options again") { dialogTitle() == "Playback options" }
             val rows = ShadowDialog.getLatestDialog().findViewById<android.view.ViewGroup>(R.id.options)
-            return rows.getChildAt(rows.childCount - 1)
+            return rows.getChildAt(rows.childCount - 2)
         }
         val before = view.player
         var decoder = decoderRow()

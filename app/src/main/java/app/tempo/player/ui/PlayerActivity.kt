@@ -34,12 +34,12 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
-import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.DefaultTrackNameProvider
@@ -100,6 +100,9 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     private var software = false       // video is decoded in software for as long as this screen is open
     private var freezes = 0            // times the picture has stopped on what is playing now
     private var looks = 0
+    private var frameStats = FrameStats()
+    private var videoDecoder = ""
+    private var audioDecoder = ""
     private val clock by lazy { repo.clock() }
     private var touchX = 0f
     private var touchY = 0f
@@ -148,6 +151,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         if (Playlist.size == 0) return
         player = buildPlayer().also {
             it.addListener(this)
+            it.addAnalyticsListener(decoderNames)
             playerView.player = it
         }
         playCurrent()
@@ -179,12 +183,14 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             .setAllowCrossProtocolRedirects(true)   // panels bounce streams to load balancers
             .setConnectTimeoutMs(12_000)
             .setReadTimeoutMs(15_000)
-        val extractors = DefaultExtractorsFactory()
-            .setTsExtractorFlags(
-                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
-            )
-            .setConstantBitrateSeekingEnabled(true)
+        // The hardware decoder is given whole frames (see WholeFrames.kt). The software one keeps
+        // getting interlaced pictures a field at a time, which it is known to handle.
+        frameStats = FrameStats()
+        val extractors = TempoExtractors(
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
+            joinFields = !software,
+            stats = frameStats,
+        )
         // For boxes whose video chip shows a black or broken picture: Android's own software
         // decoders are tried before the chip's. Sound is not affected.
         val codecs = MediaCodecSelector { mime, secure, tunneling ->
@@ -444,6 +450,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         freeze.reset()
         player = buildPlayer().also {
             it.addListener(this)
+            it.addAnalyticsListener(decoderNames)
             playerView.player = it
         }
         load(e, at)
@@ -550,7 +557,55 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             rebuildPlayer()
             flash(if (software) "Software video decoder, until you leave this screen" else "Hardware video decoder")
         }
+        options += Option("Stream details") { showStreamDetails() }
         panel("Playback options", options)
+    }
+
+    private val decoderNames = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+            videoDecoder = decoderName
+        }
+
+        override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+            audioDecoder = decoderName
+        }
+    }
+
+    /** What is being played and what is decoding it: the facts needed when a channel misbehaves. */
+    private fun showStreamDetails() {
+        val p = player ?: return
+        fun codec(f: Format) = when (f.sampleMimeType) {
+            MimeTypes.VIDEO_H264 -> "H.264"
+            MimeTypes.VIDEO_H265 -> "H.265"
+            MimeTypes.VIDEO_MPEG2 -> "MPEG-2"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            MimeTypes.AUDIO_AC3 -> "AC-3"
+            MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
+            MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_MPEG_L2 -> "MPEG audio"
+            else -> f.sampleMimeType?.substringAfter('/') ?: "unknown"
+        }
+        val lines = ArrayList<String>()
+        val v = p.videoFormat
+        if (v != null) {
+            var line = "Video: ${codec(v)}, ${v.width}×${v.height}"
+            if (v.frameRate > 0) line += ", %.0f fps".format(v.frameRate)
+            val pairs = frameStats.fieldPairs.get()
+            if (pairs > 0) line += ", interlaced (fields joined)" else if (frameStats.lostFields.get() > 0) line += ", interlaced"
+            lines += line
+            lines += "Video decoder: " + videoDecoder.ifEmpty { "not started" } + if (software) " (software chosen)" else ""
+            p.videoDecoderCounters?.let {
+                it.ensureUpdated()
+                lines += "Pictures shown: %,d, dropped: %,d".format(it.renderedOutputBufferCount, it.droppedBufferCount)
+            }
+        } else lines += "Video: none"
+        val a = p.audioFormat
+        if (a != null) {
+            lines += "Audio: ${codec(a)}" + (if (a.channelCount > 0) ", ${a.channelCount} ch" else "") + (if (a.sampleRate > 0) ", ${a.sampleRate} Hz" else "")
+            lines += "Audio decoder: " + audioDecoder.ifEmpty { "not started" }
+        }
+        val e = entry
+        if (e != null && e.live) lines += "Stream format: " + if (format == "m3u8") "HLS" else "MPEG-TS"
+        panel("Stream details", listOf(Option("Close") {}), lines.joinToString("\n"))
     }
 
     private fun trackName(format: Format) = DefaultTrackNameProvider(resources).getTrackName(format)

@@ -25,8 +25,12 @@ not affiliated with any IPTV provider or with any other player app.
 - Falls back between MPEG-TS and HLS by itself when a channel will not start
 - Notices a picture that has frozen while the sound carries on, reopens the stream, and moves
   to software video decoding if it freezes again
+- Hands the hardware video decoder one whole picture at a time from MPEG-TS streams, including
+  interlaced channels that send each picture as two fields
 - Playback settings: buffer size, hardware or software video decoding, picture size, and
   preferred audio and subtitle languages
+- Stream details while watching (codec, picture size, decoder in use, dropped pictures), for
+  reporting a channel that does not play well
 - Changeable User-Agent for providers that expect a particular player name
 - Can hand playback to another player such as VLC
 - Checks for new versions and updates itself, after asking

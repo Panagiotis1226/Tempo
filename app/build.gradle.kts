@@ -13,8 +13,8 @@ android {
         applicationId = "app.tempo.player"
         minSdk = 23            // Fire OS 6+ / Android 6+. Media3 does not support older.
         targetSdk = 34
-        versionCode = (project.findProperty("versionCodeOverride") as String?)?.toInt() ?: 8
-        versionName = (project.findProperty("versionNameOverride") as String?) ?: "1.7"
+        versionCode = (project.findProperty("versionCodeOverride") as String?)?.toInt() ?: 9
+        versionName = (project.findProperty("versionNameOverride") as String?) ?: "1.8"
         // Where the app looks for a newer version. Empty turns the updater off.
         buildConfigField("String", "UPDATE_URL", "\"\"")
     }

@@ -34,6 +34,8 @@
             android:windowSoftInputMode="stateHidden|adjustResize" />
         <activity android:name=".ui.BrowseActivity" android:screenOrientation="landscape"
             android:windowSoftInputMode="adjustPan" />
+        <activity android:name=".ui.SearchActivity" android:screenOrientation="landscape"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
         <activity android:name=".ui.MovieActivity" android:screenOrientation="landscape" />
         <activity android:name=".ui.SeriesActivity" android:screenOrientation="landscape" />
         <activity android:name=".ui.EpgActivity" android:screenOrientation="landscape" />

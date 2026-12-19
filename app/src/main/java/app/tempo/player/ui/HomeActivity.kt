@@ -2,6 +2,7 @@ package app.tempo.player.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -63,6 +64,7 @@ class HomeActivity : ComponentActivity() {
         tile(R.id.movies) { browse(Kind.MOVIE) }
         tile(R.id.series) { browse(Kind.SERIES) }
         tile(R.id.catchup) { browse(Kind.LIVE, BrowseActivity.CATCHUP) }
+        findViewById<View>(R.id.search).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
         findViewById<View>(R.id.users).setOnClickListener { showUsers() }
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         findViewById<View>(R.id.live).requestFocus()
@@ -83,6 +85,15 @@ class HomeActivity : ComponentActivity() {
         val stale = repo.staleKinds().filter { repo.autoRefresh || repo.lastSync(it) == 0L }
         if (stale.isNotEmpty()) repo.startSync(stale)
         if (updater.shouldAutoCheck()) checkForUpdates(manual = false)
+    }
+
+    /** The search button on a remote or keyboard opens search from here too. */
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_SEARCH) {
+            startActivity(Intent(this, SearchActivity::class.java))
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     private fun tile(id: Int, open: () -> Unit) {

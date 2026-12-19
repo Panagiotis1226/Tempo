@@ -191,10 +191,7 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         if (archiveOnly) sql.append(" AND i.archive>0")
         if (cat == null && !favOnly && !recentOnly) sql.append(NOT_HIDDEN)
         if (hideLocked) sql.append(NOT_LOCKED)
-        if (!query.isNullOrBlank()) {
-            sql.append(" AND i.name LIKE ? ESCAPE '\\'")
-            args.add("%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
-        }
+        if (!query.isNullOrBlank()) sql.append(match(query, args))
         sql.append(
             when {
                 recentOnly -> " ORDER BY r.at DESC"
@@ -210,6 +207,56 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
             while (c.moveToNext()) out.add(read(kind, c))
         }
         return out
+    }
+
+    private fun escape(word: String) = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    /**
+     * The WHERE part for a typed search: every word has to be somewhere in the name, in any order.
+     * SQLite only ignores case for plain Latin letters, so each word is also tried in lower case,
+     * upper case and with a capital first letter; that covers Greek, Cyrillic and accented names.
+     */
+    private fun match(query: String, args: MutableList<String>): String {
+        val sql = StringBuilder()
+        for (word in query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(6)) {
+            val forms = linkedSetOf(word, word.lowercase(), word.uppercase(), word.lowercase().replaceFirstChar { it.uppercase() })
+            sql.append(" AND (").append(forms.joinToString(" OR ") { "i.name LIKE ? ESCAPE '\\'" }).append(")")
+            forms.mapTo(args) { "%" + escape(it) + "%" }
+        }
+        return sql.toString()
+    }
+
+    /**
+     * Search across a whole section, for the search screen: hidden categories are left out, names
+     * that start with what was typed come first, then names with a word that starts with it.
+     */
+    fun search(kind: Int, query: String, limit: Int, hideLocked: Boolean = false): List<Item> {
+        val args = ArrayList<String>()
+        args.add(kind.toString())
+        val where = match(query, args)
+        if (where.isEmpty()) return emptyList()
+        val typed = escape(query.trim())
+        args.add("$typed%")
+        args.add("% $typed%")
+        val out = ArrayList<Item>()
+        readableDatabase.rawQuery(
+            "SELECT $COLUMNS FROM item i LEFT JOIN fav f ON f.kind=i.kind AND f.id=i.id WHERE i.kind=?" +
+                NOT_HIDDEN + (if (hideLocked) NOT_LOCKED else "") + where +
+                " ORDER BY CASE WHEN i.name LIKE ? ESCAPE '\\' THEN 0 WHEN i.name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END, i.pos LIMIT " + limit,
+            args.toTypedArray()
+        ).use { c -> while (c.moveToNext()) out.add(read(kind, c)) }
+        return out
+    }
+
+    /** How many names in a section [search] would find without its limit. */
+    fun searchCount(kind: Int, query: String, hideLocked: Boolean = false): Int {
+        val args = ArrayList<String>()
+        args.add(kind.toString())
+        val where = match(query, args)
+        if (where.isEmpty()) return 0
+        return readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM item i WHERE i.kind=?" + NOT_HIDDEN + (if (hideLocked) NOT_LOCKED else "") + where, args.toTypedArray()
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
     }
 
     fun item(kind: Int, id: Int): Item? =

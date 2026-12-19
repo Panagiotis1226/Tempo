@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
 import android.widget.TextView
+import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.VerticalGridView
 import androidx.test.core.app.ApplicationProvider
 import app.tempo.player.data.Kind
@@ -20,6 +21,7 @@ import app.tempo.player.ui.LoginActivity
 import app.tempo.player.ui.MovieActivity
 import app.tempo.player.ui.PlayerActivity
 import app.tempo.player.ui.Playlist
+import app.tempo.player.ui.SearchActivity
 import app.tempo.player.ui.SeriesActivity
 import app.tempo.player.ui.SettingsActivity
 import app.tempo.player.ui.chooseCategories
@@ -124,7 +126,7 @@ class ScreensTest {
         waitFor("All to load") { items.adapter!!.itemCount == 50 }
 
         a.findViewById<EditText>(R.id.search).setText("Channel 4")
-        waitFor("search results") { items.adapter!!.itemCount == 11 }     // 4 and 40..49
+        waitFor("search results") { items.adapter!!.itemCount == 14 }     // 4, 14, 24, 34 and 40..49
 
         waitFor("rows laid out") { items.findViewHolderForAdapterPosition(0) != null }
         val row = items.findViewHolderForAdapterPosition(0)!!.itemView
@@ -136,7 +138,7 @@ class ScreensTest {
 
         row.performClick()
         assertEquals(PlayerActivity::class.java.name, nextActivity())
-        assertEquals(11, Playlist.size)
+        assertEquals(14, Playlist.size)
         assertTrue(Playlist.current().url.endsWith("/live/demo/demo/1004.ts"))
         assertTrue(Playlist.current().live)
     }
@@ -566,5 +568,72 @@ class ScreensTest {
             waitFor("row $it") { list.findViewHolderForAdapterPosition(it) != null }
             list.findViewHolderForAdapterPosition(it)!!.itemView.findViewById<TextView>(R.id.name).text.toString() == "Refresh lists older than"
         })
+    }
+
+    @Test
+    fun search_screen_finds_across_sections_and_opens_results() {
+        signedIn()
+        val home = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+        home.findViewById<View>(R.id.search).performClick()
+        assertEquals(SearchActivity::class.java.name, nextActivity())
+
+        val a = Robolectric.buildActivity(SearchActivity::class.java).setup().get()
+        val field = a.findViewById<EditText>(R.id.search)
+        val status = a.findViewById<TextView>(R.id.status)
+        val live = a.findViewById<HorizontalGridView>(R.id.liveRow)
+        val movies = a.findViewById<HorizontalGridView>(R.id.movieRow)
+        val series = a.findViewById<HorizontalGridView>(R.id.seriesRow)
+        assertTrue(status.text.startsWith("Type at least two letters"))
+        assertEquals(View.GONE, live.visibility)
+
+        field.setText("test")
+        waitFor("movie and series found") { movies.visibility == View.VISIBLE && series.visibility == View.VISIBLE }
+        assertEquals(View.GONE, live.visibility)
+        assertEquals(View.GONE, status.visibility)
+        assertEquals(1, movies.adapter!!.itemCount)
+        assertEquals("Movies  ·  1", a.findViewById<TextView>(R.id.movieLabel).text.toString())
+        waitFor("poster laid out") { movies.findViewHolderForAdapterPosition(0) != null }
+        assertEquals("Test Movie", movies.findViewHolderForAdapterPosition(0)!!.itemView.findViewById<TextView>(R.id.name).text.toString())
+        movies.findViewHolderForAdapterPosition(0)!!.itemView.performClick()
+        assertEquals(MovieActivity::class.java.name, nextActivity())
+        waitFor("series laid out") { series.findViewHolderForAdapterPosition(0) != null }
+        series.findViewHolderForAdapterPosition(0)!!.itemView.performClick()
+        assertEquals(SeriesActivity::class.java.name, nextActivity())
+
+        field.setText("zzzz")
+        waitFor("nothing found") { status.visibility == View.VISIBLE && status.text.toString() == "Nothing found for “zzzz”." }
+        assertEquals(View.GONE, movies.visibility)
+
+        // More matches than fit in the row: the first ones, then a card that opens the full list.
+        field.setText("channel")
+        waitFor("channels found") { live.visibility == View.VISIBLE && live.adapter!!.itemCount == SearchActivity.LIMIT + 1 }
+        assertEquals("Live TV  ·  50", a.findViewById<TextView>(R.id.liveLabel).text.toString())
+        waitFor("first card") { live.findViewHolderForAdapterPosition(0) != null }
+        live.findViewHolderForAdapterPosition(0)!!.itemView.performClick()
+        assertEquals(PlayerActivity::class.java.name, nextActivity())
+        assertEquals("the channels that were found become the zapping list", SearchActivity.LIMIT, Playlist.size)
+        assertEquals("Channel 1 SD", Playlist.current().title)
+
+        live.selectedPosition = SearchActivity.LIMIT
+        waitFor("see-all card") { live.findViewHolderForAdapterPosition(SearchActivity.LIMIT) != null }
+        live.findViewHolderForAdapterPosition(SearchActivity.LIMIT)!!.itemView.performClick()
+        val all = shadowOf(app).nextStartedActivity
+        assertEquals(BrowseActivity::class.java.name, all.component!!.className)
+        assertEquals("channel", all.getStringExtra(BrowseActivity.QUERY))
+
+        // That screen opens with the same search typed in, across every category.
+        val browse = Robolectric.buildActivity(BrowseActivity::class.java, Intent(app, BrowseActivity::class.java)
+            .putExtra(BrowseActivity.KIND, Kind.LIVE).putExtra(BrowseActivity.QUERY, "hd")).setup().get()
+        assertEquals("hd", browse.findViewById<EditText>(R.id.search).text.toString())
+        assertEquals(BrowseActivity.ALL, all.getIntExtra(BrowseActivity.OPEN, -1))
+        val items = browse.findViewById<VerticalGridView>(R.id.items)
+        waitFor("searched list") { items.adapter!!.itemCount == 25 }
+
+        // Back from there returns to the search screen in one press instead of only clearing the search.
+        items.requestFocus()
+        browse.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+        browse.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+        assertEquals("hd", browse.findViewById<EditText>(R.id.search).text.toString())
+        assertTrue(browse.isFinishing)
     }
 }

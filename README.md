@@ -13,6 +13,7 @@ not affiliated with any IPTV provider or with any other player app.
   programme guide
 - **Movies and series** with resume, next-episode autoplay and search
 - **Catch-up** for channels whose provider keeps an archive
+- **Search across everything**: one search from the Home screen covers Live TV, Movies and Series
 - Handles large line-ups: lists are stored on the device and scroll without loading pauses
 - Favourites, recently watched, sorting, and hiding categories you never use, with search
 - Several users on one device, each with their own favourites and resume positions

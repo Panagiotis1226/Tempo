@@ -54,6 +54,7 @@ class BrowseActivity : ComponentActivity() {
     private val cats = ArrayList<Cat>()
     private var locked: Set<String> = emptySet()
     private var selectedCat = 0
+    private var cameWith: String? = null         // the search this screen was opened with, if any
     private val items = ArrayList<Item>()
     private val catAdapter = CatAdapter()
     private val itemAdapter = ItemAdapter()
@@ -120,6 +121,12 @@ class BrowseActivity : ComponentActivity() {
             })
         }
 
+        // Arriving from "See all" on the search screen: the same search, already typed in.
+        intent.getStringExtra(QUERY)?.takeIf { it.isNotBlank() }?.let {
+            search.setText(it)
+            cameWith = it
+            focusItemsWhenLoaded = true
+        }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -454,7 +461,9 @@ class BrowseActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Back from the list returns to the categories before leaving the screen.
         val inList = itemGrid.hasFocus() || search.hasFocus() || sortButton.hasFocus() || findViewById<View>(R.id.refresh).hasFocus()
-        if (event.keyCode == KeyEvent.KEYCODE_BACK && inList) {
+        // ...unless this is the "See all" list of a search: then Back goes straight back to the search screen.
+        val seeAll = cameWith != null && search.text.toString() == cameWith
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && inList && !seeAll) {
             if (event.action == KeyEvent.ACTION_UP) {
                 if (search.text.isNotEmpty()) search.setText("")
                 catGrid.requestFocus()
@@ -575,6 +584,7 @@ class BrowseActivity : ComponentActivity() {
         const val KIND = "kind"
         /** Optional: the kind of list to open on, e.g. [CATCHUP]. */
         const val OPEN = "open"
+        const val QUERY = "query"
         const val FAV = 0
         const val RECENT = 1
         const val CATCHUP = 2

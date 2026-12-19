@@ -129,7 +129,11 @@ class DataTest {
         assertEquals("Channel 1 SD", r.db.items(Kind.LIVE, null, false, null, 10, 0).first().name)
         assertEquals(10, r.db.items(Kind.LIVE, null, false, null, 10, 0).size)
         assertEquals(40, r.db.items(Kind.LIVE, null, false, null, -1, 10).size)
-        assertEquals(listOf("Channel 5 SD", "Channel 50 HD"), r.db.items(Kind.LIVE, null, false, "nel 5").map { it.name })
+        assertEquals(
+            listOf("Channel 5 SD", "Channel 15 SD", "Channel 25 SD", "Channel 35 SD", "Channel 45 SD", "Channel 50 HD"),
+            r.db.items(Kind.LIVE, null, false, "nel 5").map { it.name },      // each word anywhere in the name
+        )
+        assertEquals(listOf("Channel 50 HD"), r.db.items(Kind.LIVE, null, false, "nel 50").map { it.name })
         assertEquals(0, r.db.items(Kind.LIVE, null, false, "100%").size)
         assertEquals("mkv", r.db.item(Kind.MOVIE, 501)!!.ext)
         assertFalse(r.needsSync())
@@ -386,5 +390,36 @@ class DataTest {
         assertEquals(listOf(Kind.LIVE, Kind.MOVIE), r.staleKinds())
         r.refreshHours = 72
         assertTrue(r.staleKinds().isEmpty())
+    }
+
+    @Test
+    fun search_matches_words_in_any_order_ranks_and_leaves_out_hidden() = runBlocking {
+        val p = panel()
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        r.sync()
+        val db = r.db
+        // Names are "Channel 1 SD", "Channel 2 HD", ... Every word has to be there, in any order and any case.
+        assertEquals(25, db.searchCount(Kind.LIVE, "hd CHANNEL"))
+        assertEquals(10, db.search(Kind.LIVE, "hd channel", 10).size)
+        assertEquals(0, db.searchCount(Kind.LIVE, "channel zzz"))
+        assertEquals(0, db.searchCount(Kind.LIVE, "   "))
+        assertTrue(db.search(Kind.LIVE, "", 10).isEmpty())
+        // "1 sd" is inside "Channel 1 SD", "Channel 11 SD", "Channel 21 SD"...; a name that starts with what was typed leads.
+        assertEquals("Channel 1 SD", db.search(Kind.LIVE, "channel 1", 5).first().name)
+        assertEquals(listOf("Test Movie"), db.search(Kind.MOVIE, "movie te", 5).map { it.name })
+        assertEquals(listOf("Test Show"), db.search(Kind.SERIES, "SHOW", 5).map { it.name })
+        // A percent sign is looked for as typed, not treated as "anything".
+        assertEquals(0, db.searchCount(Kind.LIVE, "%"))
+
+        db.setHidden(Kind.LIVE, "2", true)                 // the HD half
+        assertEquals(0, db.searchCount(Kind.LIVE, "hd"))
+        assertEquals(25, db.searchCount(Kind.LIVE, "channel"))
+        db.setHidden(Kind.LIVE, "2", false)
+        db.setLocked(Kind.LIVE, "1", true)
+        assertEquals(25, db.searchCount(Kind.LIVE, "channel", hideLocked = true))
+        assertEquals(50, db.searchCount(Kind.LIVE, "channel"))
+        // The search box inside a section follows the same rule.
+        assertEquals(25, db.items(Kind.LIVE, null, false, "hd channel").size)
     }
 }

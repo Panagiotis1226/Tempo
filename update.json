@@ -1,12 +1,11 @@
 {
-  "versionCode": 10,
-  "versionName": "1.9",
+  "versionCode": 11,
+  "versionName": "1.10",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "9448c8cdbedee8da4cd7a0d24e35be5ce3712c036e7084f98168d3ccd6960197",
+  "sha256": "8ea83d7de33764a6e25f15b0143bee5d1539015d67bfb01792b1cc38f1584070",
   "notes": [
-    "Live TV: the channel banner (OK) lists the five programmes coming up, and the channel list shows the same for the highlighted channel",
-    "Channel list over the video: press LEFT again to pick another category without stopping what is playing",
-    "Continue watching: hold OK on an item to remove it",
-    "Exit on the Home screen, or BACK there, closes the app completely"
+    "Series: Continue watching on the Home screen goes straight back to the episode you were on, or the next one if you finished it",
+    "Next episode button in the playback controls, and Next / Previous episode in the MENU options",
+    "The series screen opens on the season and episode to carry on with"
   ]
 }

@@ -1,11 +1,11 @@
 {
-  "versionCode": 11,
-  "versionName": "1.10",
+  "versionCode": 12,
+  "versionName": "2.0",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "8ea83d7de33764a6e25f15b0143bee5d1539015d67bfb01792b1cc38f1584070",
+  "sha256": "bdc3df874a74856531b4efd5ffa96804df5dca3b96114b475222a96f32cf002b",
   "notes": [
-    "Series: Continue watching on the Home screen goes straight back to the episode you were on, or the next one if you finished it",
-    "Next episode button in the playback controls, and Next / Previous episode in the MENU options",
-    "The series screen opens on the season and episode to carry on with"
+    "Refresh: a list the provider refuses is tried again, and Settings now says which list failed and why instead of keeping quiet",
+    "Settings shows Downloading or Waiting on each list while a refresh runs",
+    "Storage: the cache can clear itself, every few days or when it passes a size you choose"
   ]
 }

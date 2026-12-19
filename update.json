@@ -1,14 +1,11 @@
 {
-  "versionCode": 8,
-  "versionName": "1.7",
+  "versionCode": 9,
+  "versionName": "1.8",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "f49c2939a8dce6660f6b2279644c9df86a7c44f1b1437372a7bc0e402db650d7",
+  "sha256": "580d527e626e7e5e8be7648bb7aba00f69d85437750c33d1020280a724ef9a43",
   "notes": [
-    "Much faster Home, categories and long lists on big libraries",
-    "Subtitles and audio tracks can be picked while watching: press MENU, or hold OK on live TV",
-    "Continue watching now includes series, and keeps your place even if the device loses power",
-    "Catch-up recordings that showed \"unsupported\" are retried in the other forms providers use",
-    "A picture that freezes while the sound carries on is restarted automatically",
-    "Clear cache in Settings, and a fix for the app icon disappearing after an update"
+    "Live channels on the hardware video decoder: it now gets one whole picture at a time, like other players, instead of an empty piece before every picture",
+    "Interlaced channels that send each picture as two halves have the halves put together for the hardware decoder",
+    "Stream details in the playback menu (MENU, or hold OK on live TV): codec, picture size, decoder in use and dropped pictures"
   ]
 }

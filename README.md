@@ -12,18 +12,25 @@ not affiliated with any IPTV provider or with any other player app.
 - **Live TV** with a channel list over the video, number entry, last-channel button and a
   programme guide
 - **Movies and series** with resume, next-episode autoplay and search
-- **Catch-up** for channels whose provider keeps an archive
+- **Catch-up** for channels whose provider keeps an archive. A recording that will not open is
+  asked for again in the other forms panels serve them
+- **Subtitles and audio tracks** that come inside a stream can be picked while watching: press
+  MENU (or hold OK on live TV)
 - **Search across everything**: one search from the Home screen covers Live TV, Movies and Series
-- Handles large line-ups: lists are stored on the device and scroll without loading pauses
+- Handles large line-ups: lists are stored on the device with their totals worked out in
+  advance, so Home, categories and long lists open without counting anything
 - Favourites, recently watched, sorting, and hiding categories you never use, with search
 - Several users on one device, each with their own favourites and resume positions
 - Parental PIN to lock categories
 - Falls back between MPEG-TS and HLS by itself when a channel will not start
+- Notices a picture that has frozen while the sound carries on, reopens the stream, and moves
+  to software video decoding if it freezes again
 - Playback settings: buffer size, hardware or software video decoding, picture size, and
   preferred audio and subtitle languages
 - Changeable User-Agent for providers that expect a particular player name
 - Can hand playback to another player such as VLC
 - Checks for new versions and updates itself, after asking
+- Clear cache in Settings, for stored logos, posters and update files
 
 ## Install
 

@@ -13,6 +13,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.RecyclerView
+import app.tempo.player.App
 import app.tempo.player.BuildConfig
 import app.tempo.player.R
 import app.tempo.player.data.Kind
@@ -58,6 +59,7 @@ class SettingsActivity : ComponentActivity() {
         })
         build()
         countHidden()
+        measureCache()
         list.selectedPosition = 1
         list.requestFocus()
         lifecycleScope.launch {
@@ -90,6 +92,38 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private var hiddenTotal = 0
+    private var cacheBytes = -1L
+
+    private fun megabytes(bytes: Long) = when {
+        bytes < 0 -> ""
+        bytes < 100_000 -> "Empty"
+        else -> "%.1f MB".format(bytes / 1_000_000.0)
+    }
+
+    private fun measureCache() {
+        val app = application as App
+        lifecycleScope.launch {
+            val n = withContext(Dispatchers.IO) { app.cacheSize() }
+            if (n != cacheBytes) {
+                cacheBytes = n
+                build()
+            }
+        }
+    }
+
+    private fun confirmClearCache() {
+        val app = application as App
+        panel("Clear the cache?", listOf(
+            Option("Cancel") {},
+            Option("Clear") {
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { app.clearCache() }
+                    toast("Cache cleared")
+                    measureCache()
+                }
+            },
+        ), "Stored channel logos, posters and downloaded update files are deleted. They are fetched again when needed. Your users, lists, favourites, resume positions and settings are kept.")
+    }
     private var checking = false
 
     /** Hidden-category counts come from the database, so they are fetched off the main thread and the list redrawn. */
@@ -147,7 +181,7 @@ class SettingsActivity : ComponentActivity() {
                 pick(Repo.BUFFER_LARGE, "Large  ·  steadier on a weak connection"),
             ))
         }
-        out += Row("Video decoder", if (repo.softwareVideo) "Software" else "Hardware", "Hardware uses the device's video chip and is right for almost every device. Choose Software only if the picture is black, green or broken up while the sound is fine: it is slower and may not keep up with HD or 4K.") {
+        out += Row("Video decoder", if (repo.softwareVideo) "Software" else "Hardware", "Hardware uses the device's video chip and is right for almost every device. Choose Software only if the picture is black, green or broken up while the sound is fine: it is slower and may not keep up with HD or 4K. The app switches by itself, for the channel being watched, when the picture freezes twice with the sound still going. It can also be changed while watching: press MENU, then Video decoder.") {
             repo.softwareVideo = !repo.softwareVideo; build()
         }
         out += Row("Picture size", Choices.picture(repo.picture), "How the picture is fitted to the screen. It can also be changed while watching: press MENU, then Picture size.") {
@@ -197,6 +231,8 @@ class SettingsActivity : ComponentActivity() {
                 }
             }
         }
+        out += Row("Storage")
+        out += Row("Clear cache", megabytes(cacheBytes), "Deletes the channel logos, posters and update files this app has stored to save time, and forgets the guide it has in memory. Use it when pictures look wrong or the device is short of space. Lists, favourites, resume positions and settings are kept. To download the lists themselves again, use Refresh everything.") { confirmClearCache() }
         out += Row("Account")
         val a = repo.account
         if (a != null) {

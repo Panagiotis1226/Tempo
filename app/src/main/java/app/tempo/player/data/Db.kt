@@ -9,10 +9,16 @@ import android.database.sqlite.SQLiteStatement
  * Local copy of the catalogue. The app always reads from here, so screens open instantly
  * and scrolling never waits on the network.
  */
-class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(context, name, null, 3) {
+class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(context, name, null, 4) {
 
     init {
         setWriteAheadLoggingEnabled(true)   // lists stay readable while a refresh is writing
+    }
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        // Everything here can be fetched again, so a write need not wait for the storage to
+        // confirm every batch. On the slow flash of a TV stick that wait is most of an import.
+        runCatching { db.execSQL("PRAGMA synchronous=NORMAL") }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -29,6 +35,22 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         db.execSQL("CREATE TABLE progress(key TEXT PRIMARY KEY, pos INTEGER NOT NULL, dur INTEGER NOT NULL, at INTEGER NOT NULL)")
         createV2(db)
         createV3(db)
+        createV4(db)
+    }
+
+    /**
+     * Version 4 is about never counting or rewriting the big table while someone waits:
+     *  - `tally` holds how many items each category has, worked out once per import, so totals
+     *    and category lists come from a few hundred small rows instead of every item;
+     *  - `slot` says under which value of item.kind the current list of each kind is stored. A
+     *    refresh writes the new list under the other value and then flips this one row, where it
+     *    used to rewrite every row it had just written;
+     *  - `item_arch` lists only channels with catch-up.
+     */
+    private fun createV4(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE slot(kind INTEGER PRIMARY KEY, slot INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE tally(kind INTEGER NOT NULL, cat TEXT NOT NULL, n INTEGER NOT NULL, arch INTEGER NOT NULL, PRIMARY KEY(kind, cat)) WITHOUT ROWID")
+        db.execSQL("CREATE INDEX item_arch ON item(kind, pos) WHERE archive>0")
     }
 
     private fun createV3(db: SQLiteDatabase) {
@@ -47,16 +69,65 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
             createV2(db)
         }
         if (oldVersion < 3) createV3(db)
+        if (oldVersion < 4) {
+            createV4(db)
+            db.execSQL("DELETE FROM item WHERE kind>=$STAGING")     // what an interrupted refresh left behind
+            for (kind in 0..2) rebuildTally(db, kind, kind)
+        }
+    }
+
+    private fun rebuildTally(db: SQLiteDatabase, kind: Int, slot: Int) {
+        db.execSQL("DELETE FROM tally WHERE kind=$kind")
+        db.execSQL("INSERT INTO tally(kind, cat, n, arch) SELECT $kind, cat, COUNT(*), 0 FROM item INDEXED BY item_cat WHERE kind=$slot GROUP BY cat")
+        if (kind != Kind.LIVE) return
+        val archived = ArrayList<Pair<String, Int>>()
+        db.rawQuery("SELECT cat, COUNT(*) FROM item INDEXED BY item_arch WHERE kind=$slot AND archive>0 GROUP BY cat", null).use { c ->
+            while (c.moveToNext()) archived.add(c.getString(0) to c.getInt(1))
+        }
+        for ((cat, n) in archived) db.execSQL("UPDATE tally SET arch=? WHERE kind=$kind AND cat=?", arrayOf<Any>(n, cat))
+    }
+
+    // ------------------------------------------------------------------ where each list lives
+    private val slots = java.util.concurrent.atomic.AtomicIntegerArray(intArrayOf(-1, -1, -1))
+
+    /** The value of item.kind the current list of [kind] is stored under. */
+    private fun slot(kind: Int): Int {
+        val known = slots.get(kind)
+        if (known >= 0) return known
+        synchronized(slots) {
+            if (slots.get(kind) < 0) {
+                val found = intArrayOf(0, 1, 2)
+                readableDatabase.rawQuery("SELECT kind, slot FROM slot", null).use { c ->
+                    while (c.moveToNext()) if (c.getInt(0) in 0..2) found[c.getInt(0)] = c.getInt(1)
+                }
+                for (k in 0..2) slots.set(k, found[k])
+            }
+        }
+        return slots.get(kind)
+    }
+
+    /** Removes one slot's rows a few thousand at a time, so other writes get a turn in between. */
+    private fun purge(slot: Int) {
+        val delete = writableDatabase.compileStatement(
+            "DELETE FROM item WHERE kind=$slot AND id IN (SELECT id FROM item WHERE kind=$slot LIMIT $PURGE_CHUNK)"
+        )
+        try {
+            while (delete.executeUpdateDelete() > 0) Thread.yield()
+        } finally {
+            delete.close()
+        }
     }
 
     // ------------------------------------------------------------------ import
     /**
-     * Writes a fresh list for one kind. Rows land under a staging kind in short batches,
-     * so several downloads can interleave, then replace the live rows in one quick swap.
-     * Until [commit] the old list stays visible.
+     * Writes a fresh list for one kind. Rows land in the slot that is not in use, in short
+     * batches; [commit] then makes that slot the current one, which is a one-row change however
+     * long the list is, and the old rows are cleared away afterwards. Until [commit] the old
+     * list stays visible.
      */
     inner class Importer internal constructor(private val kind: Int) {
-        private val staging = kind + STAGING
+        private val current = slot(kind)
+        private val staging = if (current == kind) kind + STAGING else kind
         private val db = writableDatabase
         private val insert: SQLiteStatement = db.compileStatement(
             "INSERT OR REPLACE INTO item(kind, id, pos, num, name, icon, cat, ext, rating, archive, added) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
@@ -65,7 +136,7 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         private var inBatch = 0
 
         init {
-            db.delete("item", "kind=?", arrayOf(staging.toString()))
+            purge(staging)
         }
 
         fun add(id: Int, num: Int, name: String, icon: String, cat: String, ext: String, rating: String, archive: Int = 0, added: Long = 0) {
@@ -99,8 +170,8 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
             insert.close()
             db.beginTransactionNonExclusive()
             try {
-                db.delete("item", "kind=?", arrayOf(kind.toString()))
-                db.execSQL("UPDATE item SET kind=? WHERE kind=?", arrayOf<Any>(kind, staging))
+                db.execSQL("INSERT OR REPLACE INTO slot(kind, slot) VALUES($kind, $staging)")
+                rebuildTally(db, kind, staging)
                 db.delete("category", "kind=?", arrayOf(kind.toString()))
                 val c = db.compileStatement("INSERT OR REPLACE INTO category(kind, id, name, pos) VALUES(?,?,?,?)")
                 categories.forEachIndexed { i, (id, name) ->
@@ -112,6 +183,8 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
             } finally {
                 db.endTransaction()
             }
+            slots.set(kind, staging)
+            purge(current)
             return pos
         }
 
@@ -121,37 +194,43 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
                 inBatch = 0
             }
             insert.close()
-            db.delete("item", "kind=?", arrayOf(staging.toString()))
+            purge(staging)
         }
     }
 
     fun importer(kind: Int) = Importer(kind)
 
     // ------------------------------------------------------------------ reads
-    private fun scalar(sql: String, vararg args: Any): Int =
-        readableDatabase.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+    private fun scalar(sql: String): Int = readableDatabase.rawQuery(sql, null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    // Written without a reference to the outer row, so SQLite works each list out once per query
+    // and not once per item.
+    private fun notHidden(kind: Int, column: String = "i.cat") = " AND $column NOT IN (SELECT cat FROM hidden WHERE kind=$kind)"
+    private fun notLocked(kind: Int, column: String = "i.cat") = " AND $column NOT IN (SELECT cat FROM lock WHERE kind=$kind)"
 
     fun count(kind: Int, hideLocked: Boolean = false): Int =
-        scalar("SELECT COUNT(*) FROM item i WHERE i.kind=?" + NOT_HIDDEN + (if (hideLocked) NOT_LOCKED else ""), kind)
+        scalar("SELECT COALESCE(SUM(n), 0) FROM tally WHERE kind=$kind" + notHidden(kind, "cat") + (if (hideLocked) notLocked(kind, "cat") else ""))
 
+    // Favourites and recently watched are short lists: start from them and look each item up,
+    // never the other way round.
     fun favCount(kind: Int, hideLocked: Boolean = false): Int =
-        scalar("SELECT COUNT(*) FROM fav f JOIN item i ON i.kind=f.kind AND i.id=f.id WHERE f.kind=?" + (if (hideLocked) NOT_LOCKED else ""), kind)
+        scalar("SELECT COUNT(*) FROM fav f CROSS JOIN item i ON i.kind=${slot(kind)} AND i.id=f.id WHERE f.kind=$kind" + (if (hideLocked) notLocked(kind) else ""))
 
     fun recentCount(kind: Int, hideLocked: Boolean = false): Int =
-        scalar("SELECT COUNT(*) FROM recent r JOIN item i ON i.kind=r.kind AND i.id=r.id WHERE r.kind=?" + (if (hideLocked) NOT_LOCKED else ""), kind)
+        scalar("SELECT COUNT(*) FROM recent r CROSS JOIN item i ON i.kind=${slot(kind)} AND i.id=r.id WHERE r.kind=$kind" + (if (hideLocked) notLocked(kind) else ""))
 
     /** Channels the panel keeps a replay archive for. */
-    fun archiveCount(hideLocked: Boolean = false): Int =
-        scalar("SELECT COUNT(*) FROM item i WHERE i.kind=? AND i.archive>0" + NOT_HIDDEN + (if (hideLocked) NOT_LOCKED else ""), Kind.LIVE)
+    fun archiveCount(hideLocked: Boolean = false): Int = scalar(
+        "SELECT COALESCE(SUM(arch), 0) FROM tally WHERE kind=${Kind.LIVE}" + notHidden(Kind.LIVE, "cat") +
+            (if (hideLocked) notLocked(Kind.LIVE, "cat") else "")
+    )
 
     /** @param includeHidden also list the categories the user chose to hide */
     fun categories(kind: Int, includeHidden: Boolean = false): List<Category> {
         val out = ArrayList<Category>()
         readableDatabase.rawQuery(
-            "SELECT c.id, c.name, (SELECT COUNT(*) FROM item i WHERE i.kind=c.kind AND i.cat=c.id) " +
-                "FROM category c WHERE c.kind=?" +
-                (if (includeHidden) "" else " AND c.id NOT IN (SELECT cat FROM hidden WHERE kind=c.kind)") +
-                " ORDER BY c.pos", arrayOf(kind.toString())
+            "SELECT c.id, c.name, COALESCE(t.n, 0) FROM category c LEFT JOIN tally t ON t.kind=$kind AND t.cat=c.id WHERE c.kind=$kind" +
+                (if (includeHidden) "" else notHidden(kind, "c.id")) + " ORDER BY c.pos", null
         ).use { c ->
             while (c.moveToNext()) {
                 val n = c.getInt(2)
@@ -178,19 +257,33 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         kind: Int, cat: String?, favOnly: Boolean, query: String?, limit: Int = -1, offset: Int = 0,
         recentOnly: Boolean = false, archiveOnly: Boolean = false, sort: Int = SORT_DEFAULT, hideLocked: Boolean = false,
     ): List<Item> {
-        val sql = StringBuilder(
-            "SELECT $COLUMNS FROM item i " +
-                (if (favOnly) "JOIN" else "LEFT JOIN") + " fav f ON f.kind=i.kind AND f.id=i.id" +
-                (if (recentOnly) " JOIN recent r ON r.kind=i.kind AND r.id=i.id" else "") + " WHERE i.kind=?"
-        )
+        val slot = slot(kind)
+        val fav = "fav f ON f.kind=$kind AND f.id=i.id"
+        val sql = StringBuilder("SELECT $COLUMNS FROM ")
+        when {
+            // Short lists the user made: start from them and look each item up.
+            recentOnly -> sql.append("recent r CROSS JOIN item i ON i.kind=$slot AND i.id=r.id ${if (favOnly) "JOIN" else "LEFT JOIN"} $fav WHERE r.kind=$kind")
+            favOnly -> sql.append("fav f CROSS JOIN item i ON i.kind=$slot AND i.id=f.id WHERE f.kind=$kind")
+            else -> {
+                // Say which index walks the list, so a long one comes out in order without being
+                // sorted first. A search is left to SQLite: it has to read every name anyway.
+                val index = when {
+                    !query.isNullOrBlank() -> ""
+                    cat != null -> " INDEXED BY item_cat"
+                    archiveOnly -> " INDEXED BY item_arch"
+                    sort == SORT_DEFAULT -> " INDEXED BY item_pos"
+                    else -> ""
+                }
+                sql.append("item i$index LEFT JOIN $fav WHERE i.kind=$slot")
+            }
+        }
         val args = ArrayList<String>()
-        args.add(kind.toString())
         if (cat != null) {
             sql.append(" AND i.cat=?"); args.add(cat)
         }
         if (archiveOnly) sql.append(" AND i.archive>0")
-        if (cat == null && !favOnly && !recentOnly) sql.append(NOT_HIDDEN)
-        if (hideLocked) sql.append(NOT_LOCKED)
+        if (cat == null && !favOnly && !recentOnly) sql.append(notHidden(kind))
+        if (hideLocked) sql.append(notLocked(kind))
         if (!query.isNullOrBlank()) sql.append(match(query, args))
         sql.append(
             when {
@@ -232,7 +325,6 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
      */
     fun search(kind: Int, query: String, limit: Int, hideLocked: Boolean = false): List<Item> {
         val args = ArrayList<String>()
-        args.add(kind.toString())
         val where = match(query, args)
         if (where.isEmpty()) return emptyList()
         val typed = escape(query.trim())
@@ -240,8 +332,8 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         args.add("% $typed%")
         val out = ArrayList<Item>()
         readableDatabase.rawQuery(
-            "SELECT $COLUMNS FROM item i LEFT JOIN fav f ON f.kind=i.kind AND f.id=i.id WHERE i.kind=?" +
-                NOT_HIDDEN + (if (hideLocked) NOT_LOCKED else "") + where +
+            "SELECT $COLUMNS FROM item i LEFT JOIN fav f ON f.kind=$kind AND f.id=i.id WHERE i.kind=${slot(kind)}" +
+                notHidden(kind) + (if (hideLocked) notLocked(kind) else "") + where +
                 " ORDER BY CASE WHEN i.name LIKE ? ESCAPE '\\' THEN 0 WHEN i.name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END, i.pos LIMIT " + limit,
             args.toTypedArray()
         ).use { c -> while (c.moveToNext()) out.add(read(kind, c)) }
@@ -251,26 +343,25 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
     /** How many names in a section [search] would find without its limit. */
     fun searchCount(kind: Int, query: String, hideLocked: Boolean = false): Int {
         val args = ArrayList<String>()
-        args.add(kind.toString())
         val where = match(query, args)
         if (where.isEmpty()) return 0
         return readableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM item i WHERE i.kind=?" + NOT_HIDDEN + (if (hideLocked) NOT_LOCKED else "") + where, args.toTypedArray()
+            "SELECT COUNT(*) FROM item i WHERE i.kind=${slot(kind)}" + notHidden(kind) + (if (hideLocked) notLocked(kind) else "") + where, args.toTypedArray()
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
     }
 
     fun item(kind: Int, id: Int): Item? =
         readableDatabase.rawQuery(
-            "SELECT $COLUMNS FROM item i LEFT JOIN fav f ON f.kind=i.kind AND f.id=i.id WHERE i.kind=? AND i.id=?",
-            arrayOf(kind.toString(), id.toString())
+            "SELECT $COLUMNS FROM item i LEFT JOIN fav f ON f.kind=$kind AND f.id=i.id WHERE i.kind=${slot(kind)} AND i.id=?",
+            arrayOf(id.toString())
         ).use { c -> if (c.moveToFirst()) read(kind, c) else null }
 
     /** The channel with this number, for typing a number on the remote. */
     fun itemByNum(kind: Int, num: Int, hideLocked: Boolean = false): Item? =
         readableDatabase.rawQuery(
-            "SELECT $COLUMNS FROM item i LEFT JOIN fav f ON f.kind=i.kind AND f.id=i.id WHERE i.kind=? AND i.num=?" +
-                NOT_HIDDEN + (if (hideLocked) NOT_LOCKED else "") + " ORDER BY i.pos LIMIT 1",
-            arrayOf(kind.toString(), num.toString())
+            "SELECT $COLUMNS FROM item i LEFT JOIN fav f ON f.kind=$kind AND f.id=i.id WHERE i.kind=${slot(kind)} AND i.num=?" +
+                notHidden(kind) + (if (hideLocked) notLocked(kind) else "") + " ORDER BY i.pos LIMIT 1",
+            arrayOf(num.toString())
         ).use { c -> if (c.moveToFirst()) read(kind, c) else null }
 
     private fun read(kind: Int, c: android.database.Cursor) =
@@ -280,8 +371,10 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
     fun inProgress(limit: Int, hideLocked: Boolean = false): List<Pair<Item, Int>> {
         val out = ArrayList<Pair<Item, Int>>()
         readableDatabase.rawQuery(
-            "SELECT $COLUMNS, p.pos, p.dur FROM progress p JOIN item i ON i.kind=${Kind.MOVIE} AND p.key=('m'||i.id) " +
-                "LEFT JOIN fav f ON f.kind=i.kind AND f.id=i.id WHERE p.pos>10000" + (if (hideLocked) NOT_LOCKED else "") +
+            // From the handful of resume positions to their movies by id. Matching the other way,
+            // building a key from every movie, read the whole movie list each time Home opened.
+            "SELECT $COLUMNS, p.pos, p.dur FROM progress p CROSS JOIN item i ON i.kind=${slot(Kind.MOVIE)} AND i.id=CAST(substr(p.key, 2) AS INTEGER) " +
+                "LEFT JOIN fav f ON f.kind=${Kind.MOVIE} AND f.id=i.id WHERE p.key LIKE 'm%' AND p.pos>10000" + (if (hideLocked) notLocked(Kind.MOVIE) else "") +
                 " ORDER BY p.at DESC LIMIT $limit", null
         ).use { c ->
             while (c.moveToNext()) {
@@ -331,7 +424,7 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
 
     /** How many of the categories the panel currently lists are hidden. */
     fun hiddenCount(kind: Int): Int =
-        scalar("SELECT COUNT(*) FROM hidden h JOIN category c ON c.kind=h.kind AND c.id=h.cat WHERE h.kind=?", kind)
+        scalar("SELECT COUNT(*) FROM hidden h JOIN category c ON c.kind=h.kind AND c.id=h.cat WHERE h.kind=$kind")
 
     fun setHidden(kind: Int, cat: String, on: Boolean) {
         if (on) writableDatabase.execSQL("INSERT OR IGNORE INTO hidden(kind, cat) VALUES(?,?)", arrayOf<Any>(kind, cat))
@@ -376,7 +469,8 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
 
     fun clearAll() {
         val db = writableDatabase
-        for (t in arrayOf("item", "category", "fav", "progress", "recent", "lock", "hidden")) db.delete(t, null, null)
+        for (t in arrayOf("item", "category", "fav", "progress", "recent", "lock", "hidden", "tally", "slot")) db.delete(t, null, null)
+        for (k in 0..2) slots.set(k, k)
     }
 
     companion object {
@@ -385,10 +479,9 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         const val SORT_ZA = 2
         const val SORT_NEWEST = 3
         private const val STAGING = 10
-        private const val BATCH = 1000
+        private const val BATCH = 2000
         private const val RECENT_MAX = 60
+        private const val PURGE_CHUNK = 4000
         private const val COLUMNS = "i.id, i.num, i.name, i.icon, i.ext, i.rating, f.id IS NOT NULL, i.archive"
-        private const val NOT_HIDDEN = " AND i.cat NOT IN (SELECT cat FROM hidden WHERE kind=i.kind)"
-        private const val NOT_LOCKED = " AND i.cat NOT IN (SELECT cat FROM lock WHERE kind=i.kind)"
     }
 }

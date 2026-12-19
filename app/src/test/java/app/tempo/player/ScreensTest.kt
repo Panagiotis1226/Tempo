@@ -105,6 +105,34 @@ class ScreensTest {
     }
 
     @Test
+    fun continue_watching_offers_movies_series_and_channels() {
+        signedIn()
+        val db = app.repo.db
+        db.saveProgress("m501", 600_000, 5_400_000)
+        db.touchRecent(Kind.SERIES, 900)
+        db.touchRecent(Kind.LIVE, 1005)
+        val a = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+        val row = a.findViewById<HorizontalGridView>(R.id.recent)
+        waitFor("three cards") { row.adapter!!.itemCount == 3 && row.findViewHolderForAdapterPosition(2) != null }
+        fun card(i: Int) = row.findViewHolderForAdapterPosition(i)!!.itemView
+        fun text(i: Int, id: Int) = card(i).findViewById<TextView>(id).text.toString()
+        assertEquals(listOf("Resume movie", "Continue series", "Live TV"), (0..2).map { text(it, R.id.tag) })
+        assertEquals(listOf("Test Movie", "Test Show", "Channel 5 SD"), (0..2).map { text(it, R.id.name) })
+        assertEquals(View.VISIBLE, card(0).findViewById<View>(R.id.progress).visibility)
+        assertEquals(View.GONE, card(1).findViewById<View>(R.id.progress).visibility)
+        card(1).performClick()
+        val started = shadowOf(app).nextStartedActivity
+        assertEquals(SeriesActivity::class.java.name, started.component?.className)
+        assertEquals(900, started.getIntExtra(SeriesActivity.ID, -1))
+        card(0).performClick()
+        assertEquals(MovieActivity::class.java.name, nextActivity())
+        card(2).performClick()
+        assertEquals(PlayerActivity::class.java.name, nextActivity())
+        assertEquals(1005, Playlist.current().streamId)
+        assertEquals(1, Playlist.size)       // only channels are in the list for changing channel
+    }
+
+    @Test
     fun browse_live_search_favourite_and_play() {
         signedIn()
         val intent = Intent(app, BrowseActivity::class.java).putExtra(BrowseActivity.KIND, Kind.LIVE)
@@ -346,6 +374,75 @@ class ScreensTest {
     }
 
     @Test
+    fun a_recording_that_will_not_open_is_asked_for_in_the_other_ways() {
+        signedIn()
+        val base = "http://127.0.0.1:${panel.server.port}"
+        val ts = "/timeshift/demo/demo/90/2026-01-01:08-30/1001.ts"
+        fun asked() = synchronized(panel.paths) { panel.paths.filter { it.contains("timeshift") } }
+
+        // A panel that has none of it: each address is tried once, then the reason is given in words.
+        Playlist.single(PlayEntry("c1001_1", "Morning Show", "", base + ts, "", false, 1001))
+        var controller = Robolectric.buildActivity(PlayerActivity::class.java).setup()
+        var message = controller.get().findViewById<TextView>(R.id.message)
+        waitFor("gave up", 20000) { message.text.startsWith("The provider refused this recording (error 404)") }
+        assertEquals(
+            listOf(ts, ts.replace(".ts", ".m3u8"), "/streaming/timeshift.php?username=demo&password=demo&stream=1001&start=2026-01-01:08-30&duration=90"),
+            asked(),
+        )
+        assertTrue(message.text.toString(), message.text.endsWith("IO_BAD_HTTP_STATUS"))
+        controller.pause().stop().destroy()
+
+        // A panel that answers the .ts address with a playlist: read as a video it is "unsupported",
+        // which is what used to be shown. Now the same address is read again as a playlist.
+        synchronized(panel.paths) { panel.paths.clear() }
+        synchronized(panel.streams) {
+            panel.streams[ts] = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:10.0,\npart0.ts\n#EXTINF:10.0,\npart1.ts\n#EXT-X-ENDLIST\n"
+        }
+        controller = Robolectric.buildActivity(PlayerActivity::class.java).setup()
+        message = controller.get().findViewById(R.id.message)
+        waitFor("playlist followed", 20000) { asked().any { it.endsWith("/part0.ts") } }
+        assertEquals(listOf(ts, ts), asked().take(2))
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun cache_can_be_cleared_from_settings_and_nothing_else_is_lost() {
+        signedIn()
+        app.repo.db.setFav(Kind.LIVE, 1003, true)
+        val updates = java.io.File(app.cacheDir, "updates").apply { mkdirs() }
+        java.io.File(updates, "TempoPlayer-9.apk").writeBytes(ByteArray(3_400_000))
+        java.io.File(app.cacheDir, "leftover.tmp").writeBytes(ByteArray(700_000))
+        runBlocking { app.repo.epg(1001) }
+        val guideAsked = { synchronized(panel.paths) { panel.paths.count { it.contains("get_short_epg") } } }
+        assertEquals(1, guideAsked())
+
+        val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        val list = a.findViewById<VerticalGridView>(R.id.list)
+        fun row(): View {
+            for (i in 0 until list.adapter!!.itemCount) {
+                list.selectedPosition = i
+                waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
+                val v = list.findViewHolderForAdapterPosition(i)!!.itemView
+                if (v.findViewById<TextView>(R.id.name).text.toString() == "Clear cache") return v
+            }
+            throw AssertionError("no Clear cache row")
+        }
+        waitFor("size shown") { row().findViewById<TextView>(R.id.value).text.toString() == "4.1 MB" }
+        row().performClick()
+        assertEquals("Cancel", dialogOption(0).findViewById<TextView>(R.id.name).text.toString())
+        dialogOption(1).performClick()
+        waitFor("emptied") { row().findViewById<TextView>(R.id.value).text.toString() == "Empty" }
+        assertEquals(0, updates.listFiles()?.size ?: 0)
+        assertTrue(!java.io.File(app.cacheDir, "leftover.tmp").exists())
+        // The guide is asked for afresh; the library and favourites are as they were.
+        runBlocking { app.repo.epg(1001) }
+        assertEquals(2, guideAsked())
+        assertEquals(50, app.repo.db.count(Kind.LIVE))
+        assertEquals(1, app.repo.db.favCount(Kind.LIVE))
+        assertNotNull(app.repo.account)
+    }
+
+    @Test
     fun locked_category_needs_the_pin() {
         signedIn()
         app.repo.db.setLocked(Kind.LIVE, "1", true)
@@ -503,13 +600,70 @@ class ScreensTest {
         a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
         waitFor("options") { dialogTitle() == "Playback options" }
         val options = ShadowDialog.getLatestDialog().findViewById<android.view.ViewGroup>(R.id.options)
-        val last = options.getChildAt(options.childCount - 1)
-        assertEquals("Picture size  ·  Zoom", last.findViewById<TextView>(R.id.name).text.toString())
-        last.performClick()
+        val size = options.getChildAt(options.childCount - 2)
+        assertEquals("Picture size  ·  Zoom", size.findViewById<TextView>(R.id.name).text.toString())
+        size.performClick()
         waitFor("picture menu") { dialogTitle() == "Picture size" }
         dialogOption(0).performClick()
         assertEquals(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT, view.resizeMode)
         assertEquals(Repo.PICTURE_FIT, app.repo.picture)
+
+        // MENU, Video decoder: switches for this viewing with a new player, and leaves the setting alone.
+        fun decoderRow(): View {
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
+            waitFor("options again") { dialogTitle() == "Playback options" }
+            val rows = ShadowDialog.getLatestDialog().findViewById<android.view.ViewGroup>(R.id.options)
+            return rows.getChildAt(rows.childCount - 1)
+        }
+        val before = view.player
+        var decoder = decoderRow()
+        assertEquals("Video decoder  ·  Software", decoder.findViewById<TextView>(R.id.name).text.toString())   // the setting above
+        decoder.performClick()
+        assertTrue(view.player != null && view.player !== before)
+        assertEquals(listOf("el"), view.player!!.trackSelectionParameters.preferredAudioLanguages.toList())
+        assertEquals(true, app.repo.softwareVideo)
+        decoder = decoderRow()
+        assertEquals("Video decoder  ·  Hardware", decoder.findViewById<TextView>(R.id.name).text.toString())
+        ShadowDialog.getLatestDialog().dismiss()
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun subtitles_can_be_reached_from_a_movie_and_from_live_tv() {
+        signedIn()
+        val base = "http://127.0.0.1:${panel.server.port}"
+        fun dialogMessage() = ShadowDialog.getLatestDialog().findViewById<TextView>(R.id.message).text.toString()
+
+        // A movie: MENU opens the options, and Subtitles is there.
+        Playlist.set(1, 0) { PlayEntry("m501", "Test Movie", "", "$base/movie/demo/demo/501.mkv", "", false, 501, 0) }
+        var controller = Robolectric.buildActivity(PlayerActivity::class.java).setup()
+        var a = controller.get()
+        a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
+        a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
+        waitFor("options over a movie") { dialogTitle() == "Playback options" }
+        assertEquals("Subtitles  ·  Off", dialogOption(0).findViewById<TextView>(R.id.name).text.toString())
+        dialogOption(0).performClick()
+        // Nothing has loaded here, so there is nothing to pick: that is said, instead of an empty list.
+        waitFor("subtitles") { dialogTitle() == "Subtitles" }
+        assertTrue(dialogMessage().startsWith("This video has no subtitles"))
+        dialogOption(0).performClick()
+        // The movie controls carry a subtitles button of their own.
+        val button = a.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)
+        assertTrue(button.hasOnClickListeners())
+        controller.pause().stop().destroy()
+
+        // Live TV: holding OK opens the same options, for remotes without a MENU button.
+        Playlist.set(1, 0) { i -> PlayEntry("l$i", "Channel $i", "", "$base/live/demo/demo/$i.ts", "", true, 1001 + i, i + 1) }
+        controller = Robolectric.buildActivity(PlayerActivity::class.java).setup()
+        a = controller.get()
+        a.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        a.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1))
+        assertNull("nothing opens while the button is still down", dialogTitle().takeIf { it == "Playback options" })
+        a.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        waitFor("options over a channel") { dialogTitle() == "Playback options" }
+        assertEquals("Channel list", dialogOption(0).findViewById<TextView>(R.id.name).text.toString())
+        assertEquals("Subtitles  ·  Off", dialogOption(2).findViewById<TextView>(R.id.name).text.toString())
         controller.pause().stop().destroy()
     }
 

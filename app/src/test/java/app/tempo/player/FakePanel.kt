@@ -14,6 +14,9 @@ class FakePanel(private val channels: Int = 50, private val quirks: Boolean = fa
     /** The User-Agent each path was last asked for with. */
     val agents = HashMap<String, String>()
 
+    /** What to answer for a stream path. Any stream path not listed here gets a 404. */
+    val streams = HashMap<String, String>()
+
     init {
         server.dispatcher = this
         server.start()
@@ -34,6 +37,7 @@ class FakePanel(private val channels: Int = 50, private val quirks: Boolean = fa
             return MockResponse().setResponseCode(302)
                 .setHeader("Location", "http://127.0.0.1:${server.port}/player_api.php?${u.encodedQuery}")
         }
+        synchronized(streams) { streams[u.encodedPath] }?.let { return MockResponse().setBody(it) }
         if (u.encodedPath != "/player_api.php") return MockResponse().setResponseCode(404)
         val ok = u.queryParameter("username") == "demo" && u.queryParameter("password") == "demo"
         val action = u.queryParameter("action")

@@ -342,6 +342,132 @@ class DataTest {
     }
 
     @Test
+    fun catchup_can_be_asked_for_in_the_ways_panels_serve_it() {
+        val ways = XtreamApi.catchupWays("http://tv.example:8080/timeshift/bob/s3cret/90/2026-01-01:08-30/1001.ts")
+        assertEquals(
+            listOf(
+                "http://tv.example:8080/timeshift/bob/s3cret/90/2026-01-01:08-30/1001.ts" to false,
+                "http://tv.example:8080/timeshift/bob/s3cret/90/2026-01-01:08-30/1001.ts" to true,     // same address, read as a playlist
+                "http://tv.example:8080/timeshift/bob/s3cret/90/2026-01-01:08-30/1001.m3u8" to true,
+                "http://tv.example:8080/streaming/timeshift.php?username=bob&password=s3cret&stream=1001&start=2026-01-01:08-30&duration=90" to false,
+            ),
+            ways.map { it.url to it.hls },
+        )
+        // Anything that is not a recording has no other ways: it is played as it is.
+        assertEquals(0, XtreamApi.catchupWays("http://tv.example:8080/movie/bob/s3cret/501.mkv").size)
+        assertEquals(0, XtreamApi.catchupWays("http://tv.example:8080/live/bob/s3cret/1001.ts").size)
+    }
+
+    @Test
+    fun totals_follow_every_refresh_and_what_is_hidden_or_locked() = runBlocking {
+        val p = panel(channels = 50)
+        val r = repo()
+        r.login(p.url, "demo", "demo")
+        val db = r.db
+        // Three refreshes in a row: the list is written to a spare place and swapped in each time,
+        // so this goes there, back, and there again.
+        repeat(3) { round ->
+            r.sync()
+            assertEquals("round $round", 50, db.count(Kind.LIVE))
+            assertEquals(50, db.items(Kind.LIVE, null, false, null).size)
+            assertEquals(listOf("News" to 25, "Sports" to 25), db.categories(Kind.LIVE).map { it.name to it.count })
+            assertEquals(1, db.archiveCount())
+            assertEquals(1, db.count(Kind.MOVIE))
+            assertEquals(1, db.count(Kind.SERIES))
+            assertEquals("Channel 7 SD", db.item(Kind.LIVE, 1007)!!.name)
+            assertEquals(1007, db.itemByNum(Kind.LIVE, 7)!!.id)
+            assertEquals(50, db.searchCount(Kind.LIVE, "channel"))
+        }
+        // Nothing of the two earlier copies is left behind.
+        db.readableDatabase.rawQuery("SELECT COUNT(*) FROM item", null).use { c ->
+            c.moveToFirst()
+            assertEquals(52, c.getInt(0))
+        }
+        db.setHidden(Kind.LIVE, "2", true)
+        assertEquals(25, db.count(Kind.LIVE))
+        db.setLocked(Kind.LIVE, "1", true)        // channel 1, the one with catch-up, is in category 1
+        assertEquals(0, db.count(Kind.LIVE, hideLocked = true))
+        assertEquals(0, db.archiveCount(hideLocked = true))
+        assertEquals(1, db.archiveCount())
+
+        // A second helper on the same file, as after the app is closed and opened again, finds the same list.
+        val file = ApplicationProvider.getApplicationContext<android.content.Context>().getDatabasePath("reopen.db")
+        file.parentFile!!.mkdirs()
+        val first = Db(ApplicationProvider.getApplicationContext(), "reopen.db")
+        val r2 = repo(first)
+        r2.login(p.url, "demo", "demo")
+        r2.sync()
+        r2.sync(listOf(Kind.LIVE))
+        first.close()
+        val again = Db(ApplicationProvider.getApplicationContext(), "reopen.db")
+        assertEquals(50, again.count(Kind.LIVE))
+        assertEquals(25, again.items(Kind.LIVE, "1", false, null).size)
+        assertEquals(1, again.count(Kind.MOVIE))
+        again.close()
+    }
+
+    @Test
+    fun a_library_from_an_older_version_is_carried_over() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = context.getDatabasePath("old.db")
+        file.parentFile!!.mkdirs()
+        // The tables as version 1.6 of the app left them.
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
+            old.execSQL("CREATE TABLE category(kind INTEGER NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY(kind, id))")
+            old.execSQL(
+                "CREATE TABLE item(kind INTEGER NOT NULL, id INTEGER NOT NULL, pos INTEGER NOT NULL, num INTEGER NOT NULL, " +
+                    "name TEXT NOT NULL, icon TEXT NOT NULL, cat TEXT NOT NULL, ext TEXT NOT NULL, rating TEXT NOT NULL, " +
+                    "archive INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(kind, id)) WITHOUT ROWID"
+            )
+            old.execSQL("CREATE INDEX item_cat ON item(kind, cat, pos)")
+            old.execSQL("CREATE INDEX item_pos ON item(kind, pos)")
+            old.execSQL("CREATE TABLE fav(kind INTEGER NOT NULL, id INTEGER NOT NULL, PRIMARY KEY(kind, id)) WITHOUT ROWID")
+            old.execSQL("CREATE TABLE progress(key TEXT PRIMARY KEY, pos INTEGER NOT NULL, dur INTEGER NOT NULL, at INTEGER NOT NULL)")
+            old.execSQL("CREATE TABLE recent(kind INTEGER NOT NULL, id INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind, id)) WITHOUT ROWID")
+            old.execSQL("CREATE TABLE lock(kind INTEGER NOT NULL, cat TEXT NOT NULL, PRIMARY KEY(kind, cat)) WITHOUT ROWID")
+            old.execSQL("CREATE TABLE hidden(kind INTEGER NOT NULL, cat TEXT NOT NULL, PRIMARY KEY(kind, cat)) WITHOUT ROWID")
+            old.execSQL("INSERT INTO category VALUES(0,'1','News',0),(0,'2','Sports',1),(1,'10','Action',0)")
+            for (i in 1..30) old.execSQL("INSERT INTO item VALUES(0,${1000 + i},$i,$i,'Channel $i','','${if (i % 3 == 0) 2 else 1}','','',${if (i <= 4) 2 else 0},0)")
+            for (i in 1..5) old.execSQL("INSERT INTO item VALUES(1,${500 + i},$i,$i,'Movie $i','','10','mkv','7',0,0)")
+            old.execSQL("INSERT INTO item VALUES(10,7777,0,1,'Half-written channel','','1','','',0,0)")     // an interrupted refresh
+            old.execSQL("INSERT INTO fav VALUES(0,1003)")
+            old.execSQL("INSERT INTO progress VALUES('m502',60000,5400000,1)")
+            old.version = 3
+        }
+        val db = Db(context, "old.db")
+        assertEquals(30, db.count(Kind.LIVE))
+        assertEquals(5, db.count(Kind.MOVIE))
+        assertEquals(0, db.count(Kind.SERIES))
+        assertEquals(listOf("News" to 20, "Sports" to 10), db.categories(Kind.LIVE).map { it.name to it.count })
+        assertEquals(4, db.archiveCount())
+        assertEquals(listOf(1003), db.items(Kind.LIVE, null, true, null).map { it.id })
+        assertEquals(listOf("Movie 2"), db.inProgress(6, false).map { it.first.name })
+        assertNull(db.item(Kind.LIVE, 7777))
+        assertEquals(30, db.items(Kind.LIVE, null, false, null).size)
+        db.close()
+    }
+
+    @Test
+    fun continue_watching_lists_started_movies_newest_first() = runBlocking {
+        val r = repo()
+        val db = r.db
+        val import = db.importer(Kind.MOVIE)
+        for (i in 1..400) import.add(500 + i, i, "Movie $i", "", if (i % 2 == 0) "10" else "11", "mkv", "")
+        import.commit(listOf("10" to "Action", "11" to "Adults"))
+        db.saveProgress("m510", 60_000, 5_400_000)
+        Thread.sleep(5)
+        db.saveProgress("m511", 90_000, 5_400_000)
+        Thread.sleep(5)
+        db.saveProgress("m512", 5_000, 5_400_000)          // barely started: not worth offering
+        db.saveProgress("e9001", 60_000, 2_700_000)        // an episode, which belongs to its series screen
+        db.saveProgress("m99999", 60_000, 5_400_000)       // a movie the provider no longer has
+        assertEquals(listOf("Movie 11", "Movie 10"), db.inProgress(6, false).map { it.first.name })
+        assertEquals(listOf("Movie 11"), db.inProgress(1, false).map { it.first.name })
+        db.setLocked(Kind.MOVIE, "11", true)
+        assertEquals(listOf("Movie 10"), db.inProgress(6, true).map { it.first.name })
+    }
+
+    @Test
     fun several_users_can_be_kept_and_switched() = runBlocking {
         val p = panel()
         val r = repo()

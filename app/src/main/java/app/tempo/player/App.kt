@@ -6,6 +6,7 @@ import app.tempo.player.data.Repo
 import app.tempo.player.data.Updater
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.imageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import okhttp3.Dispatcher
@@ -27,6 +28,26 @@ class App : Application(), ImageLoaderFactory {
     val repo: Repo by lazy { Repo(this, http) }
 
     val updater: Updater by lazy { Updater(this, http) }
+
+    private fun cacheFolders() = listOfNotNull(cacheDir, externalCacheDir)
+
+    /** Bytes held only to make things quicker: channel logos, posters and downloaded update files. */
+    fun cacheSize(): Long = cacheFolders().sumOf { dir -> dir.walkBottomUp().filter { it.isFile }.sumOf { it.length() } }
+
+    /**
+     * Throws away everything [cacheSize] counts, and the guide entries held in memory. Lists,
+     * favourites, resume positions and settings live elsewhere and are not touched.
+     */
+    fun clearCache() {
+        val images = imageLoader
+        images.memoryCache?.clear()
+        val disk = images.diskCache
+        disk?.clear()      // through the cache itself, so its index stays in step with its files
+        repo.forgetGuide()
+        for (dir in cacheFolders()) {
+            dir.listFiles()?.forEach { if (it != disk?.directory?.toFile()) it.deleteRecursively() }
+        }
+    }
 
     override fun newImageLoader(): ImageLoader {
         val dispatcher = Dispatcher().apply { maxRequestsPerHost = 8 }

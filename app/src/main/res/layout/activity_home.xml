@@ -101,7 +101,7 @@
         android:clipToPadding="false" android:paddingEnd="14dp" />
     <TextView android:id="@+id/recentHint" android:layout_width="match_parent" android:layout_height="116dp"
         android:layout_marginTop="10dp" android:gravity="center_vertical"
-        android:text="Channels and movies you watch will show up here, so you can get back to them quickly."
+        android:text="Channels, movies and series you watch will show up here, so you can get back to them quickly."
         android:textColor="@color/text_faint" android:textSize="14sp" android:visibility="gone" />
     <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginEnd="14dp" android:orientation="horizontal">

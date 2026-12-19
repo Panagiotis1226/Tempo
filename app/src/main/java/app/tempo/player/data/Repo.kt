@@ -7,9 +7,7 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -39,6 +37,12 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
     val api = XtreamApi(http).also { it.userAgent = userAgent }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncThread = java.util.concurrent.Executors.newSingleThreadExecutor { work ->
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            work.run()
+        }, "library-refresh").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
     private val syncLock = Mutex()
     private val pending = LinkedHashSet<Int>()
     private val databases = HashMap<Int, Db>()
@@ -179,6 +183,11 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
     private val channelFormat = HashMap<Int, String>()
     private var sessionFormat: String? = null
     private var fallbackStreak = 0
+
+    /** Which of [XtreamApi.catchupWays] last played for this user, so the next recording starts with it. */
+    var catchupForm: Int
+        get() = prefs.getInt("catchup_form_${account?.id ?: 0}", 0)
+        set(v) = prefs.edit().putInt("catchup_form_${account?.id ?: 0}", v).apply()
 
     /** The format to try first for a channel: what worked for it before, else what has been working, else the setting. */
     @Synchronized
@@ -334,23 +343,22 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         _sync.value = SyncState.Running(0, kinds.size)
         var done = 0
         val failures = ArrayList<String>()
-        coroutineScope {
-            // The lists download side by side. Each one streams straight from the socket
-            // into the database.
-            kinds.map { kind ->
-                async(Dispatchers.IO) {
-                    try {
-                        importKind(a, target, kind)
-                        prefs.edit().putLong(syncKey(a.id, kind), System.currentTimeMillis()).apply()
-                    } catch (e: Exception) {
-                        synchronized(failures) { failures.add(e.message ?: e.javaClass.simpleName) }
-                    }
-                    val n = synchronized(failures) { ++done }
-                    _version.value = _version.value + 1
-                    _changed.tryEmit(kind)
-                    _sync.value = SyncState.Running(n, kinds.size)
+        // One list at a time, Live TV first, on a thread that gives way to the screen. Three
+        // lists side by side kept a TV stick's processor and storage busy enough that every
+        // screen waited on them; in turn, each list is usable as soon as it lands.
+        withContext(syncThread) {
+            for (kind in kinds.distinct().sorted()) {
+                try {
+                    importKind(a, target, kind)
+                    prefs.edit().putLong(syncKey(a.id, kind), System.currentTimeMillis()).apply()
+                } catch (e: Exception) {
+                    failures.add(e.message ?: e.javaClass.simpleName)
                 }
-            }.awaitAll()
+                done++
+                _sync.value = SyncState.Running(done, kinds.size)
+                _version.value = _version.value + 1
+                _changed.tryEmit(kind)
+            }
         }
         _sync.value = if (failures.size == kinds.size) SyncState.Failed(failures.first()) else SyncState.Idle
     }
@@ -368,7 +376,7 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         }
         val imp = target.importer(kind)
         try {
-            api.eachRow(a, listAction) { r ->
+            api.eachRow(a, listAction, STORED) { r ->
                 val id = r[idField]?.toIntOrNull() ?: return@eachRow
                 val archived = r["tv_archive"]?.toIntOrNull() == 1
                 imp.add(
@@ -390,6 +398,12 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         imp.commit(cats)
     }
 
+    /** The fields of a list row that are kept; the parser passes over everything else. */
+    private val STORED = setOf(
+        "stream_id", "series_id", "num", "name", "stream_icon", "cover", "category_id", "container_extension", "rating",
+        "tv_archive", "tv_archive_duration", "added", "last_modified",
+    )
+
     private data class Actions(val cats: String, val list: String, val id: String, val icon: String)
 
     // ------------------------------------------------------------------ EPG (on demand)
@@ -397,6 +411,9 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         val by = epgShift * 3600L
         return if (by == 0L) list else list.map { it.copy(start = it.start + by, end = it.end + by) }
     }
+
+    /** Drops the guide entries held in memory, so the next look at a channel asks the provider again. */
+    fun forgetGuide() = synchronized(epgCache) { epgCache.clear() }
 
     /** Now and next for one channel. Cached for a few minutes; never throws. */
     suspend fun epg(streamId: Int): List<Epg> {

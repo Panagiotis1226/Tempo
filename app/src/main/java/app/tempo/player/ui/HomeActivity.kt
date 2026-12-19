@@ -114,16 +114,21 @@ class HomeActivity : ComponentActivity() {
             val db = repo.db
             Loaded(
                 intArrayOf(db.count(Kind.LIVE, hide), db.count(Kind.MOVIE, hide), db.count(Kind.SERIES, hide), db.archiveCount(hide)),
+                // Movies part-way through, then series an episode was last played from, then channels.
                 db.inProgress(6, hide).map { Recent(it.first, it.second) } +
+                    db.items(Kind.SERIES, null, false, null, 6, 0, recentOnly = true, hideLocked = hide).map { Recent(it, null) } +
                     db.items(Kind.LIVE, null, false, null, 10, 0, recentOnly = true, hideLocked = hide).map { Recent(it, null) },
             )
         }
-        fun label(n: Int, one: String, many: String) = "%,d ".format(n) + if (n == 1) one else many
-        findViewById<TextView>(R.id.liveCount).text = label(l.counts[0], "channel", "channels")
-        findViewById<TextView>(R.id.moviesCount).text = label(l.counts[1], "title", "titles")
-        findViewById<TextView>(R.id.seriesCount).text = label(l.counts[2], "show", "shows")
+        // A list that has never arrived and is on its way says so, rather than "0".
+        fun coming(kind: Int) = state is SyncState.Running && repo.lastSync(kind) == 0L
+        fun label(n: Int, one: String, many: String, kind: Int) =
+            if (n == 0 && coming(kind)) "Loading…" else "%,d ".format(n) + if (n == 1) one else many
+        findViewById<TextView>(R.id.liveCount).text = label(l.counts[0], "channel", "channels", Kind.LIVE)
+        findViewById<TextView>(R.id.moviesCount).text = label(l.counts[1], "title", "titles", Kind.MOVIE)
+        findViewById<TextView>(R.id.seriesCount).text = label(l.counts[2], "show", "shows", Kind.SERIES)
         findViewById<TextView>(R.id.catchupCount).text =
-            if (l.counts[3] == 0) "Not offered by this provider" else label(l.counts[3], "channel", "channels")
+            if (l.counts[3] == 0 && !coming(Kind.LIVE)) "Not offered by this provider" else label(l.counts[3], "channel", "channels", Kind.LIVE)
 
         recents.clear()
         recents.addAll(l.recent)
@@ -143,11 +148,15 @@ class HomeActivity : ComponentActivity() {
     private fun open(position: Int) {
         val r = recents.getOrNull(position) ?: return
         val account = repo.account ?: return
-        if (r.percent != null) {
+        if (r.item.kind == Kind.MOVIE) {
             startActivity(Intent(this, MovieActivity::class.java).putExtra(MovieActivity.ID, r.item.id))
             return
         }
-        val channels = recents.filter { it.percent == null }.map { it.item }
+        if (r.item.kind == Kind.SERIES) {
+            startActivity(Intent(this, SeriesActivity::class.java).putExtra(SeriesActivity.ID, r.item.id))
+            return
+        }
+        val channels = recents.filter { it.item.kind == Kind.LIVE }.map { it.item }
         Playlist.channels(account, repo.liveFormat, channels, channels.indexOf(r.item))
         Launch.play(this)
     }
@@ -187,14 +196,18 @@ class HomeActivity : ComponentActivity() {
 
         override fun onBindViewHolder(h: Holder, position: Int) {
             val r = recents[position]
-            val movie = r.percent != null
+            val live = r.item.kind == Kind.LIVE
             h.name.text = r.item.name
-            h.tag.text = if (movie) "Resume movie" else "Live TV"
-            h.tag.setTextColor(getColor(if (movie) R.color.text_faint else R.color.live))
-            h.progress.visibility = if (movie) View.VISIBLE else View.GONE
+            h.tag.text = when (r.item.kind) {
+                Kind.MOVIE -> "Resume movie"
+                Kind.SERIES -> "Continue series"
+                else -> "Live TV"
+            }
+            h.tag.setTextColor(getColor(if (live) R.color.live else R.color.text_faint))
+            h.progress.visibility = if (r.percent != null) View.VISIBLE else View.GONE
             h.progress.progress = r.percent ?: 0
-            h.initials.text = if (movie) "" else initials(r.item.name)
-            h.icon.scaleType = if (movie) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+            h.initials.text = if (live) initials(r.item.name) else ""
+            h.icon.scaleType = if (live) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
             if (r.item.icon.isEmpty()) {
                 h.icon.dispose()
                 h.icon.setImageDrawable(null)

@@ -75,7 +75,7 @@ class XtreamApi(private val http: OkHttpClient) {
      * scalar fields. Nothing is buffered, so a 100,000-channel list costs no more memory
      * than a 100-channel one. Handles both array and id-keyed object replies.
      */
-    fun eachRow(account: Account, action: String, onRow: (Map<String, String?>) -> Unit) {
+    fun eachRow(account: Account, action: String, only: Set<String>? = null, onRow: (Map<String, String?>) -> Unit) {
         open(apiUrl(account.baseUrl, account.username, account.password, action, emptyMap())).use { resp ->
             if (!resp.isSuccessful) throw XtreamException("HTTP ${resp.code} for $action")
             val reader = JsonReader(resp.body!!.charStream())
@@ -85,14 +85,14 @@ class XtreamApi(private val http: OkHttpClient) {
                 when (reader.peek()) {
                     JsonToken.BEGIN_ARRAY -> {
                         reader.beginArray()
-                        while (reader.hasNext()) readRow(reader, row, onRow)
+                        while (reader.hasNext()) readRow(reader, row, only, onRow)
                         reader.endArray()
                     }
                     JsonToken.BEGIN_OBJECT -> {
                         reader.beginObject()
                         while (reader.hasNext()) {
                             reader.nextName()
-                            readRow(reader, row, onRow)
+                            readRow(reader, row, only, onRow)
                         }
                         reader.endObject()
                     }
@@ -108,7 +108,7 @@ class XtreamApi(private val http: OkHttpClient) {
         }
     }
 
-    private fun readRow(reader: JsonReader, row: HashMap<String, String?>, onRow: (Map<String, String?>) -> Unit) {
+    private fun readRow(reader: JsonReader, row: HashMap<String, String?>, only: Set<String>?, onRow: (Map<String, String?>) -> Unit) {
         if (reader.peek() != JsonToken.BEGIN_OBJECT) {
             reader.skipValue()
             return
@@ -117,6 +117,10 @@ class XtreamApi(private val http: OkHttpClient) {
         reader.beginObject()
         while (reader.hasNext()) {
             val name = reader.nextName()
+            if (only != null && name !in only) {
+                reader.skipValue()      // not kept: stepping over it costs far less than reading it
+                continue
+            }
             when (reader.peek()) {
                 JsonToken.STRING, JsonToken.NUMBER -> row[name] = reader.nextString()
                 JsonToken.BOOLEAN -> row[name] = if (reader.nextBoolean()) "1" else "0"
@@ -305,6 +309,24 @@ class XtreamApi(private val http: OkHttpClient) {
             return "${a.origin}/timeshift/${a.username}/${a.password}/${minutes.coerceAtLeast(1)}/$start/$streamId.ts".replace(" ", "%20")
         }
 
+        /**
+         * Panels do not agree on how a recording is served. Some send a plain MPEG-TS file, some
+         * answer the same address with an HLS playlist, some only do so under .m3u8, and older ones
+         * want the timeshift.php form. The player tries these in turn when one does not play.
+         * Empty when [url] is not a catch-up address.
+         */
+        fun catchupWays(url: String): List<CatchupWay> {
+            val m = Regex("""^(.*)/timeshift/([^/]+)/([^/]+)/(\d+)/([^/]+)/(\d+)\.(?:ts|m3u8)$""").find(url) ?: return emptyList()
+            val (origin, user, pass, minutes, start, id) = m.destructured
+            val base = "$origin/timeshift/$user/$pass/$minutes/$start/$id"
+            return listOf(
+                CatchupWay("$base.ts", false),
+                CatchupWay("$base.ts", true),
+                CatchupWay("$base.m3u8", true),
+                CatchupWay("$origin/streaming/timeshift.php?username=$user&password=$pass&stream=$id&start=$start&duration=$minutes", false),
+            )
+        }
+
         /** EPG titles and descriptions are base64. Fall back to the text as sent. */
         fun decodeText(s: String): String {
             if (s.isEmpty()) return ""
@@ -328,3 +350,6 @@ class XtreamApi(private val http: OkHttpClient) {
         }
     }
 }
+
+/** One way of asking for a recording: the address, and whether the reply is to be read as an HLS playlist. */
+class CatchupWay(val url: String, val hls: Boolean)

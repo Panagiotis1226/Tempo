@@ -216,7 +216,9 @@ class BrowseActivity : ComponentActivity() {
      */
     private fun loadItems() {
         loadJob?.cancel()
+        moreJob?.cancel()
         debounceJob?.cancel()
+        complete = true
         val query = search.text.toString().trim().ifEmpty { null }
         val cat = cats.getOrNull(selectedCat) ?: return
         if (query == null && isLocked(cat)) {
@@ -229,12 +231,16 @@ class BrowseActivity : ComponentActivity() {
         val type = if (query != null) ALL else cat.type
         val sort = repo.sort(kind)
         val hide = repo.hideLocked
-        loadJob = lifecycleScope.launch {
-            val db = repo.db
-            fun page(limit: Int, offset: Int) = db.items(
-                kind, if (type == REAL) cat.id else null, type == FAV, query, limit, offset,
+        val db = repo.db
+        val shownKind = kind
+        page = { limit, offset ->
+            db.items(
+                shownKind, if (type == REAL) cat.id else null, type == FAV, query, limit, offset,
                 recentOnly = type == RECENT, archiveOnly = type == CATCHUP, sort = sort, hideLocked = hide && type != REAL,
             )
+        }
+        complete = true
+        loadJob = lifecycleScope.launch {
             val first = withContext(Dispatchers.IO) { page(FIRST_PAGE, 0) }
             items.clear()
             items.addAll(first)
@@ -245,15 +251,35 @@ class BrowseActivity : ComponentActivity() {
                 focusItemsWhenLoaded = false
                 if (first.isNotEmpty() && !itemGrid.isInTouchMode) itemGrid.requestFocus()
             }
-            if (first.size == FIRST_PAGE) {
-                val rest = withContext(Dispatchers.IO) { page(-1, FIRST_PAGE) }
-                if (rest.isNotEmpty()) {
-                    val at = items.size
-                    items.addAll(rest)
-                    itemAdapter.notifyItemRangeInserted(at, rest.size)
-                }
-            }
+            complete = first.size < FIRST_PAGE
+            // Channels are wanted in full, because the list also becomes the order for changing
+            // channel in the player. They follow in the background, a chunk at a time, so moving to
+            // another category never waits for a long list to finish. Movies and series are only
+            // fetched as far as the user scrolls (see [wantMore]).
+            while (!complete && kind == Kind.LIVE) more(CHUNK)
         }
+    }
+
+    private var page: (limit: Int, offset: Int) -> List<Item> = { _, _ -> emptyList() }
+    private var complete = true
+    private var moreJob: Job? = null
+
+    private suspend fun more(count: Int) {
+        val load = page
+        val next = withContext(Dispatchers.IO) { load(count, items.size) }
+        if (load !== page) return           // another list was asked for meanwhile
+        if (next.isNotEmpty()) {
+            val at = items.size
+            items.addAll(next)
+            itemAdapter.notifyItemRangeInserted(at, next.size)
+        }
+        if (next.size < count) complete = true
+    }
+
+    /** Called as rows near the end of what is loaded come into view. */
+    private fun wantMore() {
+        if (complete || kind == Kind.LIVE || moreJob?.isActive == true || loadJob?.isActive == true) return
+        moreJob = lifecycleScope.launch { more(PAGE) }
     }
 
     private fun showEmptyState() {
@@ -542,6 +568,7 @@ class BrowseActivity : ComponentActivity() {
         }
 
         override fun onBindViewHolder(holder: ItemHolder, position: Int) {
+            if (position >= items.size - PAGE / 4) itemGrid.post { wantMore() }
             val it = items[position]
             holder.name.text = it.name
             holder.num?.text = if (it.num > 0) it.num.toString() else (position + 1).toString()
@@ -592,5 +619,7 @@ class BrowseActivity : ComponentActivity() {
         const val REAL = 4
         private const val POSTER_COLUMNS = 5
         private const val FIRST_PAGE = 200
+        private const val PAGE = 400        // movies and series, as the list is scrolled
+        private const val CHUNK = 2000      // channels, in the background
     }
 }

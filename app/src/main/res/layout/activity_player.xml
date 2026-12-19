@@ -5,7 +5,7 @@
     <FrameLayout android:id="@+id/overlay" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
         <View android:layout_width="match_parent" android:layout_height="96dp" android:background="@drawable/scrim_top" />
         <TextView android:id="@+id/hint" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|start" android:layout_marginTop="31dp"
-            android:layout_marginStart="48dp" android:letterSpacing="0.04" android:text="LEFT  Channels     RIGHT  Last channel     MENU  Options"
+            android:layout_marginStart="48dp" android:letterSpacing="0.04" android:text="LEFT  Channels     RIGHT  Last channel     MENU or hold OK  Options"
             android:textColor="#CCF4F4F6" android:textSize="12sp" android:visibility="gone" />
         <TextClock android:id="@+id/clock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end" android:layout_marginTop="28dp"
             android:layout_marginEnd="48dp" android:fontFamily="sans-serif-medium" android:textColor="@color/text"

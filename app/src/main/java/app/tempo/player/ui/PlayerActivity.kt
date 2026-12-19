@@ -21,10 +21,12 @@ import androidx.leanback.widget.VerticalGridView
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -40,13 +42,14 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
-import androidx.media3.ui.TrackSelectionDialogBuilder
 import androidx.recyclerview.widget.RecyclerView
 import app.tempo.player.R
 import app.tempo.player.data.Kind
 import app.tempo.player.data.PlayEntry
 import app.tempo.player.data.Repo
+import app.tempo.player.data.CatchupWay
 import app.tempo.player.data.XtreamApi
 import app.tempo.player.repo
 import coil.dispose
@@ -92,6 +95,11 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     private val commitNumber = Runnable { jumpToNumber() }
     private val markWatched = Runnable { repo.account?.let { Playlist.noteWatched(it.id) } }
     private val hideFlash = Runnable { note.visibility = View.GONE }
+    private val freeze = FreezeWatch()
+    private val watchPicture = Runnable { checkPicture() }
+    private var software = false       // video is decoded in software for as long as this screen is open
+    private var freezes = 0            // times the picture has stopped on what is playing now
+    private var looks = 0
     private val clock by lazy { repo.clock() }
     private var touchX = 0f
     private var touchY = 0f
@@ -102,6 +110,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             finish(); return
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        software = repo.softwareVideo
         setContentView(R.layout.activity_player)
         playerView = findViewById(R.id.player)
         overlay = findViewById(R.id.overlay)
@@ -125,6 +134,9 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             }
         })
         playerView.controllerAutoShow = false
+        // Movies and episodes: a subtitles button among the controls, opening the same list as the menu.
+        playerView.setShowSubtitleButton(true)
+        playerView.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)?.setOnClickListener { chooseTrack(C.TRACK_TYPE_TEXT) }
         applyPicture()
         val pattern = if (repo.time24) "HH:mm" else "h:mm a"
         findViewById<TextClock>(R.id.clock).apply { format12Hour = pattern; format24Hour = pattern }
@@ -139,6 +151,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             playerView.player = it
         }
         playCurrent()
+        handler.postDelayed(watchPicture, WATCH_MS)
     }
 
     override fun onPause() {
@@ -172,7 +185,6 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                     DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
             )
             .setConstantBitrateSeekingEnabled(true)
-        val software = repo.softwareVideo
         // For boxes whose video chip shows a black or broken picture: Android's own software
         // decoders are tried before the chip's. Sound is not affected.
         val codecs = MediaCodecSelector { mime, secure, tunneling ->
@@ -224,6 +236,10 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     }
 
     // ------------------------------------------------------------------ playback
+    private var variants: List<CatchupWay> = emptyList()
+    private var variant = 0
+    private var variantsTried = 0
+
     private fun playCurrent() {
         val e = try {
             Playlist.current()
@@ -232,6 +248,8 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         }
         entry = e
         retries = 0
+        freezes = 0
+        freeze.reset()
         playedOk = false
         switchAnnounced = false
         handler.removeCallbacks(markWatched)
@@ -239,6 +257,9 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             firstFormat = repo.formatFor(e.streamId)
             format = firstFormat
         }
+        variants = if (e.live) emptyList() else XtreamApi.catchupWays(e.url)
+        variant = if (variants.isEmpty()) 0 else repo.catchupForm.coerceIn(0, variants.size - 1)
+        variantsTried = 0
         playerView.useController = !e.live
         if (e.live) lifecycleScope.launch(Dispatchers.IO) { repo.db.touchRecent(Kind.LIVE, e.streamId) }
         var resumeAt = 0L
@@ -254,9 +275,10 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     private fun load(e: PlayEntry, positionMs: Long) {
         val p = player ?: return
         message.visibility = View.GONE
-        val url = if (e.live) XtreamApi.withLiveFormat(e.url, format) else e.url
+        val way = variants.getOrNull(variant)
+        val url = if (e.live) XtreamApi.withLiveFormat(e.url, format) else way?.url ?: e.url
         val item = MediaItem.Builder().setUri(url)
-        if (url.substringBefore('?').endsWith(".m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
+        if (way?.hls == true || url.substringBefore('?').endsWith(".m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
         if (positionMs > 0) p.setMediaItem(item.build(), positionMs) else p.setMediaItem(item.build())
         p.prepare()
         p.playWhenReady = true
@@ -298,6 +320,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                 message.visibility = View.GONE
                 if (!playedOk) {
                     playedOk = true
+                    if (variants.isNotEmpty()) repo.catchupForm = variant
                     if (e.live) {
                         repo.reportFormat(e.streamId, format, firstFormat)
                         // Passing a channel while zapping does not make it the "last channel"; staying on it does.
@@ -324,10 +347,40 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         val e = entry ?: return
         if (e.live) {
             retryLive()
-        } else {
-            saveProgress()
-            showMessage("Cannot play this title (${error.errorCodeName})")
+            return
         }
+        // A recording that would not open is asked for in the next of the ways panels serve them.
+        if (!playedOk && variantsTried < variants.size - 1) {
+            val refused = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+            val failed = variants[variant].url
+            do {
+                variant = (variant + 1) % variants.size
+                variantsTried++
+                // The same address read another way cannot help when the server refused the address itself.
+            } while (refused && variants[variant].url == failed && variantsTried < variants.size - 1)
+            if (!(refused && variants[variant].url == failed)) {
+                showMessage("Trying another way to open this recording…")
+                load(e, 0)
+                return
+            }
+        }
+        saveProgress()
+        showMessage(describe(error, catchup = variants.isNotEmpty()))
+    }
+
+    /** What went wrong, in words, with the player's own code after it for anyone who needs to look it up. */
+    private fun describe(error: PlaybackException, catchup: Boolean): String {
+        val code = error.errorCode
+        val http = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        val what = when {
+            http != null -> "The provider refused this ${if (catchup) "recording" else "title"} (error $http)"
+            catchup && code in 3000..3999 -> "The provider did not send this recording. It may no longer be kept."
+            code in 3000..3999 -> "The provider sent something that is not a video this app can read"
+            code in 4000..4999 -> "This device could not decode the video. Try Settings › Video decoder › Software."
+            code in 2000..2999 -> "The connection to the provider failed"
+            else -> "This ${if (catchup) "recording" else "title"} cannot be played"
+        }
+        return "$what\n${error.errorCodeName.removePrefix("ERROR_CODE_")}"
     }
 
     private fun retryLive() {
@@ -347,6 +400,69 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         if (switch) switchAnnounced = true
         handler.removeCallbacks(reconnect)
         handler.postDelayed(reconnect, if (quick && !playedOk) 300L else 1_200L * retries)
+    }
+
+    // ------------------------------------------------------------------ frozen picture
+    /**
+     * Sound that carries on under a picture that has stopped is a video decoder that has given up,
+     * or a stream it lost its place in. The stream is opened again first; if the picture stops a
+     * second time the video is decoded in software instead, which is slower but does not depend on
+     * the device's video chip. After that it is left alone rather than interrupted over and over.
+     */
+    private fun checkPicture() {
+        handler.postDelayed(watchPicture, WATCH_MS)
+        if (++looks % 5 == 0) rememberPosition()
+        val p = player ?: return
+        val counters = p.videoDecoderCounters
+        if (!p.isPlaying || counters == null || !p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+            freeze.reset()
+            return
+        }
+        counters.ensureUpdated()
+        if (!freeze.check(p.currentPosition, counters.renderedOutputBufferCount)) return
+        val e = entry ?: return
+        freezes++
+        when {
+            freezes == 1 -> {
+                flash("The picture stopped. Opening the stream again…")
+                load(e, if (e.live) 0 else p.currentPosition)
+            }
+            freezes == 2 && !software -> {
+                software = true
+                rebuildPlayer()
+                flash("The picture stopped again. Using the software video decoder.")
+            }
+        }
+    }
+
+    /** A new player in place of the old one, carrying on where it was. Needed to change video decoder. */
+    private fun rebuildPlayer() {
+        val e = entry ?: return
+        val at = if (e.live) 0 else player?.currentPosition ?: 0
+        playerView.player = null
+        player?.release()
+        freeze.reset()
+        player = buildPlayer().also {
+            it.addListener(this)
+            playerView.player = it
+        }
+        load(e, at)
+    }
+
+    /**
+     * Stores the place in a movie or episode every few seconds while it plays. Leaving the player
+     * stores it too, but a TV stick powered from the television is simply cut off when the TV is
+     * switched off, and nothing gets the chance to run.
+     */
+    private fun rememberPosition() {
+        val e = entry ?: return
+        val p = player ?: return
+        if (e.live || !p.isPlaying) return
+        val dur = p.duration
+        val pos = p.currentPosition
+        if (dur == C.TIME_UNSET || dur <= 0 || pos <= 0 || dur - pos < 20_000) return
+        val db = repo.db
+        lifecycleScope.launch(Dispatchers.IO) { db.saveProgress(e.key, pos, dur) }
     }
 
     private fun saveProgress() {
@@ -420,18 +536,78 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
 
     private fun showTrackMenu() {
         val p = player ?: return
-        fun pick(label: String, type: Int) = Option(label) {
-            runCatching { TrackSelectionDialogBuilder(this, label, p, type).build().show() }
-        }
         val options = ArrayList<Option>()
         if (entry?.live == true) {
             options += Option("Channel list", R.drawable.ic_tv) { showChannels() }
             options += Option("Last channel", R.drawable.ic_replay) { lastChannel() }
         }
-        options += pick("Audio track", C.TRACK_TYPE_AUDIO)
-        options += pick("Subtitles", C.TRACK_TYPE_TEXT)
+        options += Option("Subtitles  ·  " + (playingTrack(p, C.TRACK_TYPE_TEXT) ?: "Off")) { chooseTrack(C.TRACK_TYPE_TEXT) }
+        options += Option("Audio track" + (playingTrack(p, C.TRACK_TYPE_AUDIO)?.let { "  ·  $it" } ?: "")) { chooseTrack(C.TRACK_TYPE_AUDIO) }
         options += Option("Picture size  ·  " + Choices.picture(repo.picture)) { Choices.choosePicture(this) { applyPicture() } }
+        options += Option("Video decoder  ·  " + if (software) "Software" else "Hardware") {
+            software = !software
+            freezes = 0
+            rebuildPlayer()
+            flash(if (software) "Software video decoder, until you leave this screen" else "Hardware video decoder")
+        }
         panel("Playback options", options)
+    }
+
+    private fun trackName(format: Format) = DefaultTrackNameProvider(resources).getTrackName(format)
+
+    /** The name of the subtitle or audio track in use, or null when there is none. */
+    private fun playingTrack(p: Player, type: Int): String? {
+        for (group in p.currentTracks.groups) {
+            if (group.type != type) continue
+            for (i in 0 until group.length) if (group.isTrackSelected(i)) return trackName(group.getTrackFormat(i))
+        }
+        return null
+    }
+
+    /**
+     * Subtitles or audio tracks that come inside the stream. The pick holds for what is playing;
+     * its language is also preferred for whatever plays next, so a series stays in one language.
+     */
+    private fun chooseTrack(type: Int) {
+        val p = player ?: return
+        val text = type == C.TRACK_TYPE_TEXT
+        val title = if (text) "Subtitles" else "Audio track"
+        val options = ArrayList<Option>()
+        var playing = false
+        for (group in p.currentTracks.groups) {
+            if (group.type != type) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val format = group.getTrackFormat(i)
+                val selected = group.isTrackSelected(i)
+                playing = playing || selected
+                options += Option(trackName(format), checked = selected) {
+                    val change = p.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(type, false)
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i))
+                    if (text) change.setPreferredTextLanguage(format.language) else change.setPreferredAudioLanguage(format.language)
+                    p.trackSelectionParameters = change.build()
+                    flash(title + ": " + trackName(format))
+                }
+            }
+        }
+        if (options.isEmpty()) {
+            val what = if (entry?.live == true) "channel" else "video"
+            panel(
+                title, listOf(Option("Close") {}),
+                if (text) "This $what has no subtitles. Only subtitles that come inside the stream can be shown."
+                else "This $what has no other audio tracks.",
+            )
+            return
+        }
+        if (text) {
+            options.add(0, Option("Off", checked = !playing) {
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(type).setTrackTypeDisabled(type, true).build()
+                flash("Subtitles: Off")
+            })
+        }
+        panel(title, options)
     }
 
     // ------------------------------------------------------------------ channel list over the picture
@@ -634,6 +810,15 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     }
 
     // ------------------------------------------------------------------ remote
+    private var okHeld = false
+
+    /**
+     * Menus open when their button is let go, not when it goes down. A panel that appears while
+     * its button is still held can end up on screen without the remote's attention, and then
+     * nothing on it can be picked.
+     */
+    private fun released(event: KeyEvent) = event.action == KeyEvent.ACTION_UP && !event.isCanceled
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val e = entry ?: return super.dispatchKeyEvent(event)
         val down = event.action == KeyEvent.ACTION_DOWN
@@ -683,13 +868,21 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                     if (down) zap(-1); return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                    if (down && event.repeatCount == 0) {
-                        if (overlay.visibility == View.VISIBLE) hideOverlay.run() else showOverlay(e)
+                    // A short press shows or hides the banner. Held down, it opens the same menu as
+                    // MENU, for remotes without that button.
+                    if (down && event.repeatCount == 0) okHeld = false
+                    else if (down) okHeld = true
+                    else if (!event.isCanceled) {
+                        if (okHeld) showTrackMenu()
+                        else if (overlay.visibility == View.VISIBLE) hideOverlay.run() else showOverlay(e)
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_MENU -> {
-                    if (down && event.repeatCount == 0) showTrackMenu(); return true
+                    if (released(event)) showTrackMenu(); return true
+                }
+                KeyEvent.KEYCODE_CAPTIONS -> {
+                    if (released(event)) chooseTrack(C.TRACK_TYPE_TEXT); return true
                 }
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                     if (down && event.repeatCount == 0) player?.let { it.playWhenReady = !it.playWhenReady }
@@ -701,6 +894,12 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
                 KeyEvent.KEYCODE_BACK -> if (playerView.isControllerFullyVisible) {
                     if (!down) playerView.hideController()
                     return true
+                }
+                KeyEvent.KEYCODE_MENU -> {
+                    if (released(event)) showTrackMenu(); return true
+                }
+                KeyEvent.KEYCODE_CAPTIONS -> {
+                    if (released(event)) chooseTrack(C.TRACK_TYPE_TEXT); return true
                 }
                 KeyEvent.KEYCODE_MEDIA_NEXT -> {
                     if (down && Playlist.size > 1) zap(+1); return true
@@ -749,5 +948,6 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
 
     private companion object {
         const val MAX_RETRIES = 4
+        const val WATCH_MS = 2_000L     // how often the picture is checked for having stopped
     }
 }

@@ -41,8 +41,11 @@ import java.util.Date
 
 fun Activity.toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
-/** One line of a side-panel menu. */
-class Option(val label: String, val icon: Int = 0, val checked: Boolean = false, val action: () -> Unit)
+/**
+ * One line of a side-panel menu.
+ * @param remove when given, the line ends in an ✕ button of its own (reached with RIGHT) that runs this
+ */
+class Option(val label: String, val icon: Int = 0, val checked: Boolean = false, val remove: (() -> Unit)? = null, val action: () -> Unit)
 
 /**
  * A menu that slides in from the right edge, leaving the screen behind it visible.
@@ -68,7 +71,20 @@ fun Activity.panel(title: String, options: List<Option>, message: String? = null
             dialog.dismiss()
             o.action()
         }
-        box.addView(row)
+        val remove = o.remove
+        if (remove == null) box.addView(row) else {
+            // The row and, beside it, a small button that takes the item away.
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            line.addView(row, LinearLayout.LayoutParams(0, row.layoutParams.height, 1f))
+            val x = layoutInflater.inflate(R.layout.button_remove, line, false)
+            x.contentDescription = "Remove ${o.label}"
+            x.setOnClickListener {
+                dialog.dismiss()
+                remove()
+            }
+            line.addView(x)
+            box.addView(line)
+        }
     }
     dialog.setContentView(root)
     dialog.window?.apply {

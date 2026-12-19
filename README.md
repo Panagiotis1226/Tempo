@@ -40,6 +40,7 @@ not affiliated with any IPTV provider or with any other player app.
 - A series under Continue watching goes straight back to the episode it was left on, or the next one if that was finished
 - **Next episode** button in the playback controls and in the MENU options; it carries on into the next season
 - A saved user can be edited (server address, username, password) without removing it; everything stored for it is kept
+- Any saved user can be removed from the user list with the ✕ beside it
 - Cache can clear itself: after a chosen number of days, or when it passes a chosen size
 - A refresh retries a list the provider refused, and Settings says which list failed and why
 - Exit on the Home screen (or BACK there) closes the app completely, leaving no stream open

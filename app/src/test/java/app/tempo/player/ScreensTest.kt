@@ -1064,6 +1064,55 @@ class ScreensTest {
     }
 
     @Test
+    fun a_user_can_be_removed_with_the_x_in_the_user_list() {
+        signedIn()
+        val repo = app.repo
+        val first = repo.account!!
+        val other = FakePanel(channels = 10)
+        try {
+            val second = runBlocking { repo.login(other.url, "demo", "demo") }      // now the one in use
+            assertEquals(2, repo.accounts.size)
+            val a = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+            fun options() = ShadowDialog.getLatestDialog().findViewById<android.view.ViewGroup>(R.id.options)
+            fun names() = (0 until options().childCount).map { options().getChildAt(it).findViewById<TextView>(R.id.name).text.toString() }
+            fun x(i: Int): View? = options().getChildAt(i).findViewById(R.id.remove)
+
+            a.findViewById<View>(R.id.users).performClick()
+            assertEquals(listOf(first.label, second.label, "Add a user", "Edit this user"), names())
+            // Each user has an ✕ that can be reached with the remote; the other lines have none.
+            assertTrue(x(0)!!.isFocusable && x(1)!!.isFocusable)
+            assertNull(x(2)); assertNull(x(3))
+            assertEquals("Remove ${first.label}", x(0)!!.contentDescription.toString())
+
+            // ✕ asks first, and Cancel leaves everything as it was, back in the list.
+            x(0)!!.performClick()
+            assertEquals("Remove demo?", dialogTitle())
+            assertTrue(ShadowDialog.getLatestDialog().findViewById<TextView>(R.id.message).text.startsWith(first.label))
+            dialogOption(0).performClick()
+            assertEquals(2, repo.accounts.size)
+            assertEquals("Users", dialogTitle())
+
+            // Removing a user that is not in use: it goes, the list comes back without it, nothing else changes.
+            x(0)!!.performClick()
+            dialogOption(1).performClick()
+            assertEquals(listOf(second.id), repo.accounts.map { it.id })
+            assertEquals(second.id, repo.account!!.id)
+            assertEquals(listOf(second.label, "Add a user", "Edit this user"), names())
+            assertEquals("Removed demo", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+            assertNull(nextActivity())
+
+            // Removing the one in use, the last: the app starts over, with nobody signed in.
+            x(0)!!.performClick()
+            dialogOption(1).performClick()
+            assertTrue(repo.accounts.isEmpty())
+            assertNull(repo.account)
+            assertEquals(HomeActivity::class.java.name, nextActivity())
+        } finally {
+            other.server.shutdown()
+        }
+    }
+
+    @Test
     fun settings_say_which_list_could_not_be_refreshed() {
         signedIn()
         app.repo.retryPauses = longArrayOf(20, 20)

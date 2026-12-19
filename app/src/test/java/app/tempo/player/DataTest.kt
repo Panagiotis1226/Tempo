@@ -719,6 +719,34 @@ class DataTest {
     }
 
     @Test
+    fun any_saved_user_can_be_removed_not_only_the_current_one() = runBlocking {
+        val p = panel()
+        val other = FakePanel(channels = 10)
+        try {
+            val r = repo()
+            val first = r.login(p.url, "demo", "demo")
+            val second = r.login(other.url, "demo", "demo")
+            assertEquals(2, r.accounts.size)
+            assertEquals(second.id, r.account!!.id)
+
+            // The one that is not in use goes; the one in use stays in use.
+            r.remove(first.id)
+            assertEquals(listOf(second.id), r.accounts.map { it.id })
+            assertEquals(second.id, r.account!!.id)
+            assertEquals(listOf(second.id), repo().accounts.map { it.id })     // and stays gone after a restart
+            r.remove(first.id)                                                  // asking twice does no harm
+            assertEquals(1, r.accounts.size)
+
+            // Removing the one in use hands over to whoever is left; here, nobody.
+            r.remove(second.id)
+            assertNull(r.account)
+            assertTrue(r.accounts.isEmpty())
+        } finally {
+            other.server.shutdown()
+        }
+    }
+
+    @Test
     fun user_agent_can_be_changed_and_put_back() = runBlocking {
         val p = panel()
         val r = repo()

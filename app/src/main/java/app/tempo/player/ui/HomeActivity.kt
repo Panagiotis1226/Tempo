@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.RecyclerView
 import app.tempo.player.R
+import app.tempo.player.data.Account
 import app.tempo.player.data.Item
 import app.tempo.player.App
 import app.tempo.player.data.Kind
@@ -276,7 +277,7 @@ class HomeActivity : ComponentActivity() {
     private fun showUsers() {
         val current = repo.account?.id
         val options = repo.accounts.map { a ->
-            Option(a.label, R.drawable.ic_person, checked = a.id == current) {
+            Option(a.label, R.drawable.ic_person, checked = a.id == current, remove = { confirmRemoveUser(a) }) {
                 if (a.id != current) {
                     repo.switchTo(a.id)
                     startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
@@ -288,7 +289,24 @@ class HomeActivity : ComponentActivity() {
         } + Option("Edit this user", R.drawable.ic_edit) {
             startActivity(Intent(this, LoginActivity::class.java).putExtra(LoginActivity.EDIT, true))
         }
-        panel(getString(R.string.users), options, "Each user keeps their own favourites, resume positions and locks.")
+        panel(getString(R.string.users), options, "Each user keeps their own favourites, resume positions and locks. To remove one, press RIGHT on it and choose ✕.")
+    }
+
+    /** The ✕ beside a user in the list. Asks first: what is stored for that user goes with it. */
+    private fun confirmRemoveUser(a: Account) {
+        panel("Remove ${a.username}?", listOf(
+            Option("Cancel") { showUsers() },
+            Option("Remove") {
+                val wasCurrent = a.id == repo.account?.id
+                repo.remove(a.id)
+                toast("Removed ${a.username}")
+                if (wasCurrent) {
+                    // Another user takes over, or the sign-in screen when none is left.
+                    startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                    finish()
+                } else showUsers()
+            },
+        ), "${a.label}\n\nIts favourites, resume positions and locks are deleted from this device. Your provider account itself is not affected.")
     }
 
     private class Holder(v: View) : RecyclerView.ViewHolder(v) {

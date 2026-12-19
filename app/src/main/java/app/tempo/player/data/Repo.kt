@@ -180,18 +180,27 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
 
     /** Removes the current profile and everything stored for it. */
     fun logout() {
-        val a = account ?: return
-        accounts = accounts.filter { it.id != a.id }
-        val next = accounts.firstOrNull()
+        account?.let { remove(it.id) }
+    }
+
+    /**
+     * Removes one profile, current or not, and everything stored for it. When it was the current
+     * one, the first of those left takes over.
+     */
+    fun remove(id: Int) {
+        val a = accounts.firstOrNull { it.id == id } ?: return
+        val wasCurrent = account?.id == id
+        accounts = accounts.filter { it.id != id }
+        val next = if (wasCurrent) accounts.firstOrNull() else account
         saveAccounts(accounts, next?.id)
         prefs.edit().apply { for (k in ALL) { remove(syncKey(a.id, k)); remove(errorKey(a.id, k)) } }.apply()
         if (fixedDb != null) {
-            scope.launch { fixedDb.clearAll() }
+            if (wasCurrent) scope.launch { fixedDb.clearAll() }
         } else {
-            synchronized(databases) { databases.remove(a.id) }?.close()
-            context.deleteDatabase(dbName(a.id))
+            synchronized(databases) { databases.remove(id) }?.close()
+            context.deleteDatabase(dbName(id))
         }
-        select(next)
+        if (wasCurrent) select(next)
     }
 
     // ------------------------------------------------------------------ settings

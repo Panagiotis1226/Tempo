@@ -1,10 +1,11 @@
 {
-  "versionCode": 17,
-  "versionName": "2.1.1",
+  "versionCode": 18,
+  "versionName": "2.2.0",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "5244f1f507bf7f66cd41730587eb218410cfa970f502524ded92620e3975c8b8",
+  "sha256": "9fc4d4e242a156b429db6166489eb1b30280627f05ca00782856825963f8e581",
   "notes": [
-    "Search boxes now accept the keyboard's voice dictation (on Fire TV: hold the microphone button while the keyboard is open)",
-    "From 2.1.0: Multi-screen, sign-in fields named in the keyboard, Speak button for search on Android TV"
+    "Live TV: stay on a channel for a second and it starts playing in a small picture beside the list; OK opens it full screen",
+    "The preview uses one stream at a time and can be switched off in Settings (Channel preview)",
+    "Leaving the player or Multi-screen now frees its stream at once"
   ]
 }

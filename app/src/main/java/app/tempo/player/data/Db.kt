@@ -366,9 +366,11 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
     }
 
-    fun item(kind: Int, id: Int): Item? =
+    /** @param hideLocked leave out an item whose category is locked */
+    fun item(kind: Int, id: Int, hideLocked: Boolean = false): Item? =
         readableDatabase.rawQuery(
-            "SELECT $COLUMNS FROM item i LEFT JOIN fav f ON f.kind=$kind AND f.id=i.id WHERE i.kind=${slot(kind)} AND i.id=?",
+            "SELECT $COLUMNS FROM item i LEFT JOIN fav f ON f.kind=$kind AND f.id=i.id WHERE i.kind=${slot(kind)} AND i.id=?" +
+                (if (hideLocked) notLocked(kind) else ""),
             arrayOf(id.toString())
         ).use { c -> if (c.moveToFirst()) read(kind, c) else null }
 

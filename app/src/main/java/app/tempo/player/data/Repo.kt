@@ -193,7 +193,10 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         accounts = accounts.filter { it.id != id }
         val next = if (wasCurrent) accounts.firstOrNull() else account
         saveAccounts(accounts, next?.id)
-        prefs.edit().apply { for (k in ALL) { remove(syncKey(a.id, k)); remove(errorKey(a.id, k)) } }.apply()
+        prefs.edit().apply {
+            for (k in ALL) { remove(syncKey(a.id, k)); remove(errorKey(a.id, k)) }
+            remove("multi_channels_${a.id}")
+        }.apply()
         if (fixedDb != null) {
             if (wasCurrent) scope.launch { fixedDb.clearAll() }
         } else {
@@ -305,6 +308,16 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
     var softwareVideo: Boolean
         get() = prefs.getBoolean("software_video", false)
         set(value) = prefs.edit().putBoolean("software_video", value).apply()
+
+    /** How many screens multi-screen shows: two, three or four. */
+    var multiCount: Int
+        get() = prefs.getInt("multi_count", 4).coerceIn(2, 4)
+        set(value) = prefs.edit().putInt("multi_count", value.coerceIn(2, 4)).apply()
+
+    /** The channel on each screen of multi-screen as this user left it, 0 for a screen with nothing on it. */
+    var multiChannels: List<Int>
+        get() = (prefs.getString("multi_channels_${account?.id ?: 0}", "") ?: "").split(',').mapNotNull { it.toIntOrNull() }
+        set(value) = prefs.edit().putString("multi_channels_${account?.id ?: 0}", value.joinToString(",")).apply()
 
     /** [PICTURE_FIT], [PICTURE_STRETCH] or [PICTURE_ZOOM]. */
     var picture: Int

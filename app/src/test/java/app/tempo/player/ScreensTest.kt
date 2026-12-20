@@ -1005,7 +1005,8 @@ class ScreensTest {
         a.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0))
         waitFor("options over a channel") { dialogTitle() == "Playback options" }
         assertEquals("Channel list", dialogOption(0).findViewById<TextView>(R.id.name).text.toString())
-        assertEquals("Subtitles  ·  Off", dialogOption(2).findViewById<TextView>(R.id.name).text.toString())
+        assertEquals("Multi-screen", dialogOption(2).findViewById<TextView>(R.id.name).text.toString())
+        assertEquals("Subtitles  ·  Off", dialogOption(3).findViewById<TextView>(R.id.name).text.toString())
         controller.pause().stop().destroy()
     }
 

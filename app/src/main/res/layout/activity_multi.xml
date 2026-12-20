@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@android:color/black">
+    <app.tempo.player.ui.ScreenGrid android:id="@+id/grid" android:layout_width="match_parent" android:layout_height="match_parent" />
+    <TextView android:id="@+id/hint" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|center_horizontal" android:layout_marginTop="14dp"
+        android:background="@drawable/bg_dialog" android:letterSpacing="0.04" android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="8dp" android:paddingBottom="8dp"
+        android:text="OK  Full screen     MENU or hold OK  Options     BACK  Leave" android:textColor="#CCF4F4F6" android:textSize="12sp" />
+    <TextView android:id="@+id/note" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|center_horizontal" android:layout_marginBottom="20dp"
+        android:layout_marginStart="48dp" android:layout_marginEnd="48dp" android:background="@drawable/bg_dialog" android:gravity="center" android:lineSpacingExtra="3dp"
+        android:paddingStart="18dp" android:paddingEnd="18dp" android:paddingTop="10dp" android:paddingBottom="10dp" android:textColor="@color/text" android:textSize="14sp"
+        android:visibility="gone" />
+</FrameLayout>

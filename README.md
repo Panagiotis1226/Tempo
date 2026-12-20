@@ -17,7 +17,13 @@ not affiliated with any IPTV provider or with any other player app.
   asked for again in the other forms panels serve them
 - **Subtitles and audio tracks** that come inside a stream can be picked while watching: press
   MENU (or hold OK on live TV)
-- **Search across everything**: one search from the Home screen covers Live TV, Movies and Series
+- **Search across everything**: one search from the Home screen covers Live TV, Movies and Series.
+  It can be spoken instead of typed: with the Speak button on devices that have a speech
+  recogniser (Android TV, Google TV), or on Fire TV by holding the microphone button while the
+  keyboard is open
+- **Multi-screen**: two, three or four live channels at once, from Home or from the player's
+  MENU. The sound follows the highlight, OK makes a screen full size and back. Each screen is a
+  stream of its own, so how many play depends on how many the provider lets the account open
 - Handles large line-ups: lists are stored on the device with their totals worked out in
   advance, so Home, categories and long lists open without counting anything
 - Favourites, recently watched, sorting, and hiding categories you never use, with search
@@ -44,6 +50,8 @@ not affiliated with any IPTV provider or with any other player app.
 - Cache can clear itself: after a chosen number of days, or when it passes a chosen size
 - A refresh retries a list the provider refused, and Settings says which list failed and why
 - Exit on the Home screen (or BACK there) closes the app completely, leaving no stream open
+- Text fields tell the on-screen keyboard what they are for, so Fire TV's full-screen keyboard
+  shows whether it is the server address, the username or the password being typed
 
 ## Install
 

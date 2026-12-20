@@ -3,8 +3,10 @@ package app.tempo.player.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -13,6 +15,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.leanback.widget.HorizontalGridView
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
@@ -45,6 +48,13 @@ class SearchActivity : ComponentActivity() {
     private lateinit var sections: List<Section>
     private var job: Job? = null
     private var shownFor = ""
+    private var spoken = false       // the search now in the box was said, not typed
+
+    // The device's own speech screen, where it has one. It hands back what it heard.
+    private val listen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val said = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (result.resultCode == RESULT_OK && !said.isNullOrEmpty()) heard(said)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,9 +85,43 @@ class SearchActivity : ComponentActivity() {
             sections.firstOrNull { it.items.isNotEmpty() }?.row?.requestFocus()
             true
         }
+        findViewById<View>(R.id.voice).apply {
+            visibility = if (speechIntent() != null) View.VISIBLE else View.GONE
+            setOnClickListener { speak() }
+        }
         render("")
         search.requestFocus()
     }
+
+    /** Null on devices with nothing to turn speech into text, Fire TV among them. */
+    private fun speechIntent(): Intent? =
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a channel, movie or series")
+            .takeIf { it.resolveActivity(packageManager) != null }
+
+    private fun speak(): Boolean {
+        val intent = speechIntent() ?: return false
+        return try {
+            listen.launch(intent); true
+        } catch (e: Exception) {
+            toast("Voice input is not available on this device"); false
+        }
+    }
+
+    private fun heard(said: String) {
+        spoken = true
+        search.setText(said)
+        search.setSelection(search.text.length)
+    }
+
+    /** A search or microphone button the system passes on starts listening, where the device can. */
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if ((keyCode == KeyEvent.KEYCODE_SEARCH || keyCode == KeyEvent.KEYCODE_VOICE_ASSIST) && speak()) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
+    override fun onSearchRequested(): Boolean = speak() || super.onSearchRequested()
 
     private fun searchSoon() {
         job?.cancel()
@@ -116,11 +160,24 @@ class SearchActivity : ComponentActivity() {
             s.adapter.notifyDataSetChanged()
             if (show) s.row.selectedPosition = 0
         }
+        if (spoken) {
+            // What was said needs no keyboard: put it away and go straight to what was found.
+            spoken = false
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
+            sections.firstOrNull { it.items.isNotEmpty() }?.row?.requestFocus()
+        }
         status.visibility = if (any) View.GONE else View.VISIBLE
         status.text = when {
-            query.length < MIN_LENGTH -> "Type at least two letters. Live TV, Movies and Series are searched together.\nCategories you have hidden or locked are left out."
+            query.length < MIN_LENGTH -> "Type at least two letters. Live TV, Movies and Series are searched together.\nCategories you have hidden or locked are left out." + voiceTip()
             else -> "Nothing found for “$query”."
         }
+    }
+
+    private fun voiceTip() = when {
+        speechIntent() != null -> "\nOr choose Speak and say the name."
+        // Fire TV has no speech screen an app can open, but its keyboard takes dictation.
+        TextField.coversScreen -> "\nTo say the name instead, hold the microphone button on the remote while the keyboard is open."
+        else -> ""
     }
 
     private fun open(section: Section, position: Int) {

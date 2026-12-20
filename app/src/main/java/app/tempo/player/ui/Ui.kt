@@ -244,6 +244,7 @@ fun Activity.askText(
         this.inputType = inputType
         imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         this.hint = hint
+        (this as? TextField)?.fieldName = title
         setText(initial)
         setSelection(text.length)
         setOnEditorActionListener { _, action, _ ->

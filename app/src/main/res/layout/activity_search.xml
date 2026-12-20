@@ -2,9 +2,14 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/results" android:layout_width="match_parent" android:layout_height="match_parent"
     android:clipToPadding="false" android:fillViewport="true" android:paddingTop="24dp" android:paddingBottom="18dp" android:scrollbars="none">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:clipChildren="false" android:clipToPadding="false" android:orientation="vertical">
-        <EditText android:id="@+id/search" style="@style/Field" android:layout_height="48dp" android:layout_marginStart="48dp" android:layout_marginEnd="48dp"
-            android:drawableStart="@drawable/ic_search" android:drawablePadding="12dp" android:drawableTint="@color/text_faint" android:hint="Search channels, movies and series"
-            android:imeOptions="actionSearch|flagNoExtractUi" android:paddingStart="14dp" android:textSize="17sp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginStart="48dp" android:layout_marginEnd="48dp"
+            android:gravity="center_vertical" android:orientation="horizontal">
+            <app.tempo.player.ui.TextField android:id="@+id/search" style="@style/Field" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1"
+                android:drawableStart="@drawable/ic_search" android:drawablePadding="12dp" android:drawableTint="@color/text_faint" android:hint="Search channels, movies and series"
+                android:imeOptions="actionSearch|flagNoExtractUi" android:nextFocusRight="@+id/voice" android:paddingStart="14dp" android:textSize="17sp" />
+            <TextView android:id="@+id/voice" style="@style/Button" android:layout_height="48dp" android:layout_marginStart="10dp"
+                android:drawableStart="@drawable/ic_mic" android:nextFocusLeft="@id/search" android:text="Speak" android:visibility="gone" />
+        </LinearLayout>
         <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="22dp" android:layout_marginStart="48dp"
             android:layout_marginEnd="48dp" android:lineSpacingExtra="4dp" android:textColor="@color/text_faint" android:textSize="15sp" />
         <Space android:layout_width="0dp" android:layout_height="20dp" />

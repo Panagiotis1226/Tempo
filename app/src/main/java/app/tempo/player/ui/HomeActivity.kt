@@ -73,6 +73,7 @@ class HomeActivity : ComponentActivity() {
         tile(R.id.series) { browse(Kind.SERIES) }
         tile(R.id.catchup) { browse(Kind.LIVE, BrowseActivity.CATCHUP) }
         findViewById<View>(R.id.search).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
+        findViewById<View>(R.id.multi).setOnClickListener { startActivity(Intent(this, MultiActivity::class.java)) }
         findViewById<View>(R.id.users).setOnClickListener { showUsers() }
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         findViewById<View>(R.id.exit).setOnClickListener { Exit.now(this) }

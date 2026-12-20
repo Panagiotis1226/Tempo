@@ -1,5 +1,6 @@
 package app.tempo.player.ui
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -203,67 +204,8 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     }
 
     private fun buildPlayer(): ExoPlayer {
-        val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(repo.userAgent)
-            .setAllowCrossProtocolRedirects(true)   // panels bounce streams to load balancers
-            .setConnectTimeoutMs(12_000)
-            .setReadTimeoutMs(15_000)
-        // The hardware decoder is given whole frames (see WholeFrames.kt). The software one keeps
-        // getting interlaced pictures a field at a time, which it is known to handle.
         frameStats = FrameStats()
-        val extractors = TempoExtractors(
-            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-            joinFields = !software,
-            stats = frameStats,
-        )
-        // For boxes whose video chip shows a black or broken picture: Android's own software
-        // decoders are tried before the chip's. Sound is not affected.
-        val codecs = MediaCodecSelector { mime, secure, tunneling ->
-            val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
-            if (software && MimeTypes.isVideo(mime)) all.sortedBy { if (it.softwareOnly) 0 else 1 } else all
-        }
-        val renderers = DefaultRenderersFactory(this)
-            // Hardware decoders first; the bundled software audio decoders only when the box has none.
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-            .setMediaCodecSelector(codecs)
-            .setEnableDecoderFallback(true)
-        // min and max held, then how much is needed to start, and to start again after a stall.
-        // A small start threshold changes channel fastest; a large one rides out a weak connection.
-        val (min, max, start, restart) = when (repo.buffer) {
-            Repo.BUFFER_SMALL -> listOf(8_000, 30_000, 500, 1_500)
-            Repo.BUFFER_LARGE -> listOf(30_000, 60_000, 5_000, 10_000)
-            else -> listOf(15_000, 50_000, 1_000, 2_500)
-        }
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(min, max, start, restart)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
-        val tracks = DefaultTrackSelector(this).apply {
-            parameters = buildUponParameters()
-                .setPreferredAudioLanguage(repo.audioLanguage.ifEmpty { null })
-                .setPreferredTextLanguage(repo.subtitleLanguage.ifEmpty { null })
-                .build()
-        }
-        val errors = object : DefaultLoadErrorHandlingPolicy() {
-            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-                val e = loadErrorInfo.exception
-                // The server answered and said no before anything played: asking the same thing
-                // again will not help. Failing at once lets retryLive() try the other stream format
-                // without a pause. Once a stream is running, a missing piece is retried as usual.
-                if (!playedOk && e is HttpDataSource.InvalidResponseCodeException && e.responseCode in 400..499) return C.TIME_UNSET
-                return super.getRetryDelayMsFor(loadErrorInfo)
-            }
-        }
-        return ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(
-                DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http), extractors).setLoadErrorHandlingPolicy(errors)
-            )
-            .setLoadControl(loadControl)
-            .setTrackSelector(tracks)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-            .setSeekForwardIncrementMs(30_000)
-            .setSeekBackIncrementMs(10_000)
-            .build()
+        return Players.build(this, software, frameStats) { playedOk }
     }
 
     // ------------------------------------------------------------------ playback
@@ -615,6 +557,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         if (entry?.live == true) {
             options += Option("Channel list", R.drawable.ic_tv) { showChannels() }
             options += Option("Last channel", R.drawable.ic_replay) { lastChannel() }
+            options += Option(getString(R.string.multi), R.drawable.ic_grid) { openMultiScreen() }
         }
         if (hasNextEpisode()) {
             val at = Playlist.index + 1
@@ -635,6 +578,17 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         }
         options += Option("Stream details") { showStreamDetails() }
         panel("Playback options", options)
+    }
+
+    /** This channel and others side by side. */
+    private fun openMultiScreen() {
+        val e = entry ?: return
+        // The stream is closed before the other screen opens it again, so the provider never
+        // sees this account holding one more stream than is on screen.
+        playerView.player = null
+        player?.release()
+        player = null
+        startActivity(Intent(this, MultiActivity::class.java).putExtra(MultiActivity.FIRST, e.streamId))
     }
 
     private val decoderNames = object : AnalyticsListener {

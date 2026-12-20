@@ -30,6 +30,8 @@ not affiliated with any IPTV provider or with any other player app.
 - Handles large line-ups: lists are stored on the device with their totals worked out in
   advance, so Home, categories and long lists open without counting anything
 - Favourites, recently watched, sorting, and hiding categories you never use, with search
+- **Select several**: hold OK on a channel or title, choose *Select several*, tick as many as
+  you like and add them to favourites, or remove them, in one go
 - Several users on one device, each with their own favourites and resume positions
 - Parental PIN to lock categories
 - Falls back between MPEG-TS and HLS by itself when a channel will not start
@@ -44,6 +46,8 @@ not affiliated with any IPTV provider or with any other player app.
 - Changeable User-Agent for providers that expect a particular player name
 - Can hand playback to another player such as VLC
 - Checks for new versions and updates itself, after asking
+- Settings in short sections (Library, Playback, Guide, Connection, Parental control, Storage,
+  Account, App), each explained as you move through it
 - Clear cache in Settings, for stored logos, posters and update files
 - Items can be removed from Continue watching: hold OK on one
 - A series under Continue watching goes straight back to the episode it was left on, or the next one if that was finished

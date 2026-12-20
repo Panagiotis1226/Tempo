@@ -473,6 +473,21 @@ class Db(context: Context, name: String? = "catalogue.db") : SQLiteOpenHelper(co
         else writableDatabase.delete("fav", "kind=? AND id=?", arrayOf(kind.toString(), id.toString()))
     }
 
+    /** Many at once, in one transaction, so a long selection is one quick write. */
+    fun setFavs(kind: Int, ids: Collection<Int>, on: Boolean) {
+        val db = writableDatabase
+        db.beginTransactionNonExclusive()
+        try {
+            for (id in ids) {
+                if (on) db.execSQL("INSERT OR IGNORE INTO fav(kind, id) VALUES(?,?)", arrayOf<Any>(kind, id))
+                else db.delete("fav", "kind=? AND id=?", arrayOf(kind.toString(), id.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** @return position and duration in milliseconds, or null */
     fun progress(key: String): Pair<Long, Long>? =
         readableDatabase.rawQuery("SELECT pos, dur FROM progress WHERE key=?", arrayOf(key)).use {

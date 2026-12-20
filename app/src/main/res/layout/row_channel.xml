@@ -2,8 +2,12 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="56dp" android:background="@drawable/bg_row"
     android:clickable="true" android:focusable="true" android:gravity="center_vertical"
     android:orientation="horizontal" android:paddingStart="6dp" android:paddingEnd="14dp">
-    <TextView android:id="@+id/num" android:layout_width="48dp" android:layout_height="wrap_content"
-        android:gravity="center" android:textColor="@color/item_text_dim" android:textSize="13sp" android:duplicateParentState="true" />
+    <FrameLayout android:layout_width="48dp" android:layout_height="match_parent">
+        <TextView android:id="@+id/num" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="center"
+            android:gravity="center" android:textColor="@color/item_text_dim" android:textSize="13sp" android:duplicateParentState="true" />
+        <ImageView android:id="@+id/tick" android:layout_width="20dp" android:layout_height="20dp" android:layout_gravity="center"
+            android:importantForAccessibility="no" android:visibility="gone" />
+    </FrameLayout>
     <FrameLayout android:layout_width="64dp" android:layout_height="40dp" android:background="@drawable/bg_logo">
         <TextView android:id="@+id/initials" android:layout_width="match_parent" android:layout_height="match_parent" android:fontFamily="sans-serif-medium" android:gravity="center"
             android:textColor="@color/text_dim" android:textSize="12sp" />

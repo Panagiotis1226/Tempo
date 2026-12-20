@@ -760,15 +760,7 @@ class ScreensTest {
 
         val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
         val list = a.findViewById<VerticalGridView>(R.id.list)
-        fun row(): View {
-            for (i in 0 until list.adapter!!.itemCount) {
-                list.selectedPosition = i
-                waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
-                val v = list.findViewHolderForAdapterPosition(i)!!.itemView
-                if (v.findViewById<TextView>(R.id.name).text.toString() == "Clear cache") return v
-            }
-            throw AssertionError("no Clear cache row")
-        }
+        fun row() = setting(a, "Clear cache")
         waitFor("size shown") { row().findViewById<TextView>(R.id.value).text.toString() == "4.1 MB" }
         row().performClick()
         assertEquals("Cancel", dialogOption(0).findViewById<TextView>(R.id.name).text.toString())
@@ -803,6 +795,28 @@ class ScreensTest {
         assertTrue(app.repo.hideLocked)
     }
 
+    /** The row of a setting, wherever it is: looks in the section on screen, then opens each in turn. */
+    private fun setting(a: SettingsActivity, title: String): View {
+        val sections = a.findViewById<VerticalGridView>(R.id.sections)
+        val list = a.findViewById<VerticalGridView>(R.id.list)
+        fun find(): View? {
+            for (i in 0 until list.adapter!!.itemCount) {
+                list.selectedPosition = i
+                waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
+                val v = list.findViewHolderForAdapterPosition(i)!!.itemView
+                if (v.findViewById<TextView>(R.id.name).text.toString() == title) return v
+            }
+            return null
+        }
+        find()?.let { return it }
+        for (s in 0 until sections.adapter!!.itemCount) {
+            waitFor("section $s") { sections.findViewHolderForAdapterPosition(s) != null }
+            sections.findViewHolderForAdapterPosition(s)!!.itemView.performClick()
+            find()?.let { return it }
+        }
+        throw AssertionError("no setting called $title")
+    }
+
     private fun dialogTitle() = ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.findViewById<TextView>(R.id.title)?.text?.toString()
     private fun dialogOption(i: Int) = ShadowDialog.getLatestDialog().findViewById<android.view.ViewGroup>(R.id.options).getChildAt(i)
 
@@ -822,10 +836,7 @@ class ScreensTest {
 
             val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
             val list = a.findViewById<VerticalGridView>(R.id.list)
-            val row = list.adapter!!.itemCount - 2
-            list.selectedPosition = row
-            waitFor("update row on screen") { list.findViewHolderForAdapterPosition(row) != null }
-            val view = list.findViewHolderForAdapterPosition(row)!!.itemView
+            val view = setting(a, "Check for updates")
             assertEquals("Check for updates", view.findViewById<TextView>(R.id.name).text.toString())
             assertEquals("Version " + BuildConfig.VERSION_NAME, view.findViewById<TextView>(R.id.value).text.toString())
             view.performClick()
@@ -849,7 +860,7 @@ class ScreensTest {
 
             // Once allowed, the installer opens straight after the download.
             pm.setCanRequestPackageInstalls(true)
-            list.findViewHolderForAdapterPosition(row)!!.itemView.performClick()
+            setting(a, "Check for updates").performClick()
             waitFor("the offer again") { dialogTitle() == "Update available" }
             dialogOption(0).performClick()
             waitFor("installer opened") { shadowOf(app).peekNextStartedActivity() != null }
@@ -1020,16 +1031,7 @@ class ScreensTest {
         // Settings has the entry, and it opens the form for this user.
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
         val list = settings.findViewById<VerticalGridView>(R.id.list)
-        var row = -1
-        for (i in 0 until list.adapter!!.itemCount) {
-            list.selectedPosition = i
-            waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
-            if (list.findViewHolderForAdapterPosition(i)!!.itemView.findViewById<TextView>(R.id.name).text.toString() == "Edit this user") row = i
-        }
-        assertTrue("no Edit this user row", row >= 0)
-        list.selectedPosition = row
-        waitFor("the row") { list.findViewHolderForAdapterPosition(row) != null }
-        list.findViewHolderForAdapterPosition(row)!!.itemView.performClick()
+        setting(settings, "Edit this user").performClick()
         val opened = shadowOf(app).nextStartedActivity
         assertEquals(LoginActivity::class.java.name, opened.component?.className)
         assertTrue(opened.getBooleanExtra(LoginActivity.EDIT, false))
@@ -1120,30 +1122,23 @@ class ScreensTest {
         synchronized(panel.failing) { panel.failing["get_series"] = -1 }
         val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
         val list = a.findViewById<VerticalGridView>(R.id.list)
-        fun rowOf(title: String): Int {
-            for (i in 0 until list.adapter!!.itemCount) {
-                list.selectedPosition = i
-                waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
-                if (list.findViewHolderForAdapterPosition(i)!!.itemView.findViewById<TextView>(R.id.name).text.toString() == title) return i
-            }
-            throw AssertionError("no row called $title")
-        }
-        fun value(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.findViewById<TextView>(R.id.value).text.toString()
+        fun value(title: String) = setting(a, title).findViewById<TextView>(R.id.value).text.toString()
 
         assertTrue(value("Refresh Series").startsWith("Updated"))
-        list.findViewHolderForAdapterPosition(rowOf("Refresh everything"))!!.itemView.performClick()
+        setting(a, "Refresh everything").performClick()
         waitFor("the refresh to end") { app.repo.sync.value is app.tempo.player.data.SyncState.Failed }
         waitFor("the series row to say so") { value("Refresh Series") == "Failed" }
         assertTrue(value("Refresh Live TV").startsWith("Updated"))
         assertTrue(value("Refresh Movies").startsWith("Updated"))
         // The reason is in the explanation beside the list, and in a message when the refresh ends.
-        list.selectedPosition = rowOf("Refresh Series")
+        setting(a, "Refresh Series")
+        list.requestFocus()                                          // the highlight is on it
         waitFor("the reason") { a.findViewById<TextView>(R.id.help).text.startsWith("The last refresh failed: HTTP 500 for get_series.") }
         assertEquals("Could not refresh: Series (HTTP 500 for get_series)", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
 
         // It works the next time, and the row is back to a time.
         synchronized(panel.failing) { panel.failing.clear() }
-        list.findViewHolderForAdapterPosition(rowOf("Refresh Series"))!!.itemView.performClick()
+        setting(a, "Refresh Series").performClick()
         waitFor("series refreshed") { value("Refresh Series").startsWith("Updated") }
         waitFor("said so") { org.robolectric.shadows.ShadowToast.getTextOfLatestToast() == "Refresh finished" }
     }
@@ -1207,16 +1202,8 @@ class ScreensTest {
         // Both are ordinary choices in Settings.
         val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
         val list = a.findViewById<VerticalGridView>(R.id.list)
-        fun rowOf(title: String): Int {
-            for (i in 0 until list.adapter!!.itemCount) {
-                list.selectedPosition = i
-                waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
-                if (list.findViewHolderForAdapterPosition(i)!!.itemView.findViewById<TextView>(R.id.name).text.toString() == title) return i
-            }
-            throw AssertionError("no row called $title")
-        }
-        fun value(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.findViewById<TextView>(R.id.value).text.toString()
-        fun open(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.performClick()
+        fun value(title: String) = setting(a, title).findViewById<TextView>(R.id.value).text.toString()
+        fun open(title: String) = setting(a, title).performClick()
         assertEquals("Never", value("Clear cache automatically"))
         open("Clear cache automatically")
         assertEquals("Every week", dialogOption(3).findViewById<TextView>(R.id.name).text.toString())
@@ -1235,16 +1222,8 @@ class ScreensTest {
         signedIn()
         val a = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
         val list = a.findViewById<VerticalGridView>(R.id.list)
-        fun rowOf(title: String): Int {
-            for (i in 0 until list.adapter!!.itemCount) {
-                list.selectedPosition = i
-                waitFor("row $i") { list.findViewHolderForAdapterPosition(i) != null }
-                if (list.findViewHolderForAdapterPosition(i)!!.itemView.findViewById<TextView>(R.id.name).text.toString() == title) return i
-            }
-            throw AssertionError("no row called $title")
-        }
-        fun value(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.findViewById<TextView>(R.id.value).text.toString()
-        fun open(title: String) = list.findViewHolderForAdapterPosition(rowOf(title))!!.itemView.performClick()
+        fun value(title: String) = setting(a, title).findViewById<TextView>(R.id.value).text.toString()
+        fun open(title: String) = setting(a, title).performClick()
 
         assertEquals("6 hours", value("Refresh lists older than"))
         open("Refresh lists older than")

@@ -2,9 +2,11 @@ package app.tempo.player.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.leanback.widget.OnChildViewHolderSelectedListener
@@ -28,13 +30,23 @@ import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
-/** Every setting on one screen, grouped, with a plain explanation of the highlighted one on the left. */
+/**
+ * Settings in sections: the sections on the left, the chosen section's few settings in the middle,
+ * and a plain explanation of the highlighted setting on the right. Nothing needs scrolling to be found.
+ */
 class SettingsActivity : ComponentActivity() {
-    /** A heading when [action] is null, otherwise a setting. */
-    private class Row(val title: String, val value: String = "", val help: String = "", val action: (() -> Unit)? = null)
+    private class Row(val title: String, val value: String = "", val help: String = "", val action: () -> Unit)
+    private class Section(val name: String, val icon: Int, val about: String, val rows: List<Row>)
 
+    private var sections: List<Section> = emptyList()
+    private var shown = ""                       // the name of the section whose settings are listed
     private var rows: List<Row> = emptyList()
+    private var explained: String? = null        // the setting the right-hand column is about
     private val adapter = Adapter()
+    private val sectionAdapter = SectionAdapter()
+    private lateinit var sectionList: VerticalGridView
+    private lateinit var sectionTitle: TextView
+    private lateinit var sectionAbout: TextView
     private lateinit var list: VerticalGridView
     private lateinit var helpTitle: TextView
     private lateinit var help: TextView
@@ -47,6 +59,19 @@ class SettingsActivity : ComponentActivity() {
         setContentView(R.layout.activity_settings)
         helpTitle = findViewById(R.id.helpTitle)
         help = findViewById(R.id.help)
+        sectionTitle = findViewById(R.id.sectionTitle)
+        sectionAbout = findViewById(R.id.sectionAbout)
+        sectionList = findViewById(R.id.sections)
+        sectionList.setNumColumns(1)
+        sectionList.setColumnWidth(0)
+        sectionList.itemAnimator = null
+        sectionList.adapter = sectionAdapter
+        // As in Live TV, Movies and Series: moving the highlight shows a section, OK or RIGHT goes into it.
+        sectionList.setOnChildViewHolderSelectedListener(object : OnChildViewHolderSelectedListener() {
+            override fun onChildViewHolderSelected(parent: RecyclerView, child: RecyclerView.ViewHolder?, position: Int, subposition: Int) {
+                show(position)
+            }
+        })
         list = findViewById(R.id.list)
         list.setNumColumns(1)
         list.setColumnWidth(0)
@@ -54,14 +79,16 @@ class SettingsActivity : ComponentActivity() {
         list.adapter = adapter
         list.setOnChildViewHolderSelectedListener(object : OnChildViewHolderSelectedListener() {
             override fun onChildViewHolderSelected(parent: RecyclerView, child: RecyclerView.ViewHolder?, position: Int, subposition: Int) {
-                explain(position)
+                if (list.hasFocus() || list.isInTouchMode) explain(position)
             }
         })
+        window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, now ->
+            if (now != null) explain(if (list.hasFocus()) list.selectedPosition else -1)
+        }
         build()
         countHidden()
         measureCache()
-        list.selectedPosition = 1
-        list.requestFocus()
+        sectionList.requestFocus()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 var was = repo.sync.value
@@ -78,11 +105,39 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
+    /** Lists the settings of one section. */
+    private fun show(index: Int) {
+        val s = sections.getOrNull(index) ?: return
+        if (s.name != shown) {
+            shown = s.name
+            rows = s.rows
+            adapter.notifyDataSetChanged()
+            list.selectedPosition = 0
+            explain(-1)
+        }
+        sectionTitle.text = s.name
+        sectionAbout.text = s.about
+        for (i in 0 until sectionList.childCount) {
+            val child = sectionList.getChildAt(i)
+            child.isActivated = sectionList.getChildAdapterPosition(child) == index
+        }
+    }
+
+    /** Fills the right-hand column for the setting at [position], or with how to get to one. */
     private fun explain(position: Int) {
-        val r = rows.getOrNull(position) ?: return
-        if (r.action == null) return
-        helpTitle.text = r.title
-        help.text = r.help
+        val r = rows.getOrNull(position)
+        explained = r?.title
+        helpTitle.text = r?.title ?: ""
+        help.text = r?.help ?: "Press OK or RIGHT to go to these settings. Each one is explained here as you reach it."
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Back from a setting returns to the sections before leaving the screen.
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && list.hasFocus()) {
+            if (event.action == KeyEvent.ACTION_UP) sectionList.requestFocus()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun stamp(kind: Int): String {
@@ -185,8 +240,13 @@ class SettingsActivity : ComponentActivity() {
 
     private fun build() {
         val shift = repo.epgShift
-        val out = ArrayList<Row>()
-        out += Row("Library")
+        val all = ArrayList<Section>()
+        var out = ArrayList<Row>()
+        fun section(name: String, icon: Int, about: String) {
+            out = ArrayList()
+            all += Section(name, icon, about, out)
+        }
+        section("Library", R.drawable.ic_folder, "Refreshing your lists, and which categories are shown")
         out += Row("Refresh Live TV", stamp(Kind.LIVE), refreshHelp(Kind.LIVE, "Downloads the channel list again. Movies and series are left alone.")) { refresh(listOf(Kind.LIVE), "Live TV") }
         out += Row("Refresh Movies", stamp(Kind.MOVIE), refreshHelp(Kind.MOVIE, "Downloads the movie list again. Live TV and series are left alone.")) { refresh(listOf(Kind.MOVIE), "Movies") }
         out += Row("Refresh Series", stamp(Kind.SERIES), refreshHelp(Kind.SERIES, "Downloads the series list again. Live TV and movies are left alone.")) { refresh(listOf(Kind.SERIES), "Series") }
@@ -199,7 +259,7 @@ class SettingsActivity : ComponentActivity() {
             panel("Refresh lists older than", Choices.REFRESH_HOURS.map { (h, label) -> Option(label, checked = h == now) { repo.refreshHours = h; build() } })
         }
         out += Row("Hidden categories", if (hiddenTotal == 0) "None" else hiddenTotal.toString(), "Choose which categories Live TV, Movies and Series show. Hidden ones are left out of the lists, of All and of search. The same choice is behind Edit at the top of each category list.") { chooseHidden() }
-        out += Row("Playback")
+        section("Playback", R.drawable.ic_play, "How channels and titles are played")
         out += Row("Live stream format", if (repo.liveFormat == "m3u8") "HLS" else "MPEG-TS", "The format tried first. MPEG-TS changes channel fastest and suits most providers. If a channel will not start in one format the player tries the other by itself, so this only needs changing when most channels are slow to start.") {
             repo.liveFormat = if (repo.liveFormat == "m3u8") "ts" else "m3u8"; build()
         }
@@ -233,14 +293,14 @@ class SettingsActivity : ComponentActivity() {
         out += Row("Play the next episode", onOff(repo.autoNext), "When an episode ends, the next one in the season starts on its own.") {
             repo.autoNext = !repo.autoNext; build()
         }
-        out += Row("Guide")
+        section("Guide", R.drawable.ic_clock, "How programme times are shown")
         out += Row("Clock", if (repo.time24) "24-hour" else "12-hour", "How times are shown in the guide and on the channel banner.") {
             repo.time24 = !repo.time24; build()
         }
         out += Row("Guide time shift", (if (shift >= 0) "+" else "") + shift + " h", "If every programme in the guide is early or late by the same number of hours, correct it here.") { chooseShift() }
-        out += Row("Connection")
+        section("Connection", R.drawable.ic_link, "How the app presents itself to your provider")
         out += Row("User-Agent", Choices.userAgent(repo.userAgent), "The player name this app gives your provider's server, for lists and for streams. Leave it on Standard unless your provider asks for a particular player or refuses to connect.\n\nNow sending: ${repo.userAgent}") { chooseUserAgent() }
-        out += Row("Parental control")
+        section("Parental control", R.drawable.ic_lock, "A PIN for the categories you lock")
         val lockHelp = "Hold OK or press MENU on a category in Live TV, Movies or Series to lock it. Locked categories stay out of lists and search until the PIN is entered."
         if (!repo.hasPin) {
             out += Row("Set a PIN", "", lockHelp) {
@@ -265,7 +325,7 @@ class SettingsActivity : ComponentActivity() {
                 }
             }
         }
-        out += Row("Storage")
+        section("Storage", R.drawable.ic_storage, "Pictures and files the app keeps to save time")
         out += Row("Clear cache", megabytes(cacheBytes), "Deletes the channel logos, posters and update files this app has stored to save time, and forgets the guide it has in memory. Use it when pictures look wrong or the device is short of space. Lists, favourites, resume positions and settings are kept. To download the lists themselves again, use Refresh everything.") { confirmClearCache() }
         out += Row("Clear cache automatically", Choices.cacheDays(repo.cacheClearDays), "Clears the cache by itself this often, when the app is opened. Only stored pictures and old update files go; nothing you would miss.") {
             val now = repo.cacheClearDays
@@ -275,7 +335,7 @@ class SettingsActivity : ComponentActivity() {
             val now = repo.cacheLimitMb
             panel("Clear cache when it passes", Choices.CACHE_MB.map { (mb, label) -> Option(label, checked = mb == now) { repo.cacheLimitMb = mb; build() } })
         }
-        out += Row("Account")
+        section("Account", R.drawable.ic_person, "Your subscription and this user's sign-in details")
         val a = repo.account
         if (a != null) {
             val expiry = if (a.expDate > 0) DateFormat.getDateInstance(DateFormat.LONG).format(Date(a.expDate * 1000)) else "Never"
@@ -288,7 +348,7 @@ class SettingsActivity : ComponentActivity() {
         }
         val updater = updater
         if (updater.enabled) {
-            out += Row("App")
+            section("App", R.drawable.ic_info, "Version and updates")
             out += Row("Check for updates", if (checking) "Checking…" else "Version " + BuildConfig.VERSION_NAME,
                 "Looks for a newer version of Tempo Player now. If there is one you are asked before anything is downloaded, and your device asks again before it is installed. Your users, favourites and settings are kept.") {
                 if (!checking) {
@@ -301,9 +361,16 @@ class SettingsActivity : ComponentActivity() {
                 updater.auto = !updater.auto; build()
             }
         }
-        rows = out
+        val sameSections = all.map { it.name } == sections.map { it.name }
+        sections = all
+        val at = all.indexOfFirst { it.name == shown }.coerceAtLeast(0)
+        shown = all[at].name
+        rows = all[at].rows
+        if (!sameSections) sectionAdapter.notifyDataSetChanged()
         adapter.notifyDataSetChanged()
-        explain(list.selectedPosition)
+        show(at)
+        // Keep explaining the same setting: its text may have just changed.
+        explain(rows.indexOfFirst { it.title == explained })
     }
 
     private fun chooseLanguage(title: String, none: String, current: String, save: (String) -> Unit) {
@@ -353,11 +420,9 @@ class SettingsActivity : ComponentActivity() {
 
     private inner class Adapter : RecyclerView.Adapter<Holder>() {
         override fun getItemCount() = rows.size
-        override fun getItemViewType(position: Int) = if (rows[position].action == null) 0 else 1
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-            val layout = if (viewType == 0) R.layout.row_setting_header else R.layout.row_setting
-            val h = Holder(LayoutInflater.from(parent.context).inflate(layout, parent, false))
-            if (viewType == 1) h.itemView.setOnClickListener {
+            val h = Holder(LayoutInflater.from(parent.context).inflate(R.layout.row_setting, parent, false))
+            h.itemView.setOnClickListener {
                 explain(h.bindingAdapterPosition)
                 rows.getOrNull(h.bindingAdapterPosition)?.action?.invoke()
             }
@@ -367,6 +432,29 @@ class SettingsActivity : ComponentActivity() {
         override fun onBindViewHolder(holder: Holder, position: Int) {
             holder.name.text = rows[position].title
             holder.value?.text = rows[position].value
+        }
+    }
+
+    private class SectionHolder(v: View) : RecyclerView.ViewHolder(v) {
+        val name: TextView = v.findViewById(R.id.name)
+        val icon: ImageView = v.findViewById(R.id.icon)
+    }
+
+    private inner class SectionAdapter : RecyclerView.Adapter<SectionHolder>() {
+        override fun getItemCount() = sections.size
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SectionHolder {
+            val h = SectionHolder(LayoutInflater.from(parent.context).inflate(R.layout.row_section, parent, false))
+            h.itemView.setOnClickListener {
+                show(h.bindingAdapterPosition)
+                if (!list.isInTouchMode) list.requestFocus()
+            }
+            return h
+        }
+
+        override fun onBindViewHolder(holder: SectionHolder, position: Int) {
+            holder.name.text = sections[position].name
+            holder.icon.setImageResource(sections[position].icon)
+            holder.itemView.isActivated = sections[position].name == shown
         }
     }
 }

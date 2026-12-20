@@ -61,6 +61,11 @@ class BrowseActivity : ComponentActivity() {
 
     private var preview: Preview? = null         // Live TV only, and only while the setting is on
 
+    // Selecting several: OK ticks instead of opening, and the ticked ones are changed together.
+    private var picking = false
+    private val picked = HashSet<Int>()
+    private lateinit var pickBar: View
+
     private var loadJob: Job? = null
     private var debounceJob: Job? = null
     private var epgJob: Job? = null
@@ -88,6 +93,7 @@ class BrowseActivity : ComponentActivity() {
         sortButton = findViewById(R.id.sort)
         empty = findViewById(R.id.empty)
         info = findViewById(R.id.info)
+        pickBar = findViewById(R.id.pickBar)
 
         catGrid.setNumColumns(1)
         catGrid.setColumnWidth(0)
@@ -224,6 +230,7 @@ class BrowseActivity : ComponentActivity() {
      * "All" with tens of thousands of rows appears instantly.
      */
     private fun loadItems() {
+        stopPicking()               // a selection belongs to the list it was made in
         loadJob?.cancel()
         moreJob?.cancel()
         debounceJob?.cancel()
@@ -416,6 +423,9 @@ class BrowseActivity : ComponentActivity() {
     private fun open(position: Int) {
         val item = items.getOrNull(position) ?: return
         val account = repo.account ?: return
+        if (picking) {
+            tick(position); return
+        }
         when (kind) {
             Kind.LIVE -> {
                 if (cats.getOrNull(selectedCat)?.type == CATCHUP && search.text.isEmpty()) {
@@ -447,8 +457,10 @@ class BrowseActivity : ComponentActivity() {
     private fun itemMenu(position: Int): Boolean {
         val item = items.getOrNull(position) ?: return false
         val account = repo.account ?: return false
+        if (picking) return pickMenu()
         val options = ArrayList<Option>()
         options += Option(getString(if (item.fav) R.string.remove_fav else R.string.add_fav), R.drawable.ic_star) { toggleFavourite(position) }
+        options += Option("Select several", R.drawable.ic_tick_on) { startPicking(position) }
         if (kind == Kind.LIVE) {
             options += Option(if (item.archive > 0) "Programme guide and catch-up" else getString(R.string.guide), R.drawable.ic_history) { openGuide(item) }
         }
@@ -472,6 +484,90 @@ class BrowseActivity : ComponentActivity() {
         cats.firstOrNull()?.let {
             it.count += if (on) 1 else -1
             (catGrid.findViewHolderForAdapterPosition(0) as? CatHolder)?.count?.text = it.count.toString()
+        }
+    }
+
+    // ------------------------------------------------------------------ selecting several
+    private fun startPicking(position: Int) {
+        picking = true
+        picked.clear()
+        items.getOrNull(position)?.let { picked += it.id }
+        itemAdapter.notifyItemRangeChanged(0, items.size, TICK)
+        showPicked()
+    }
+
+    private fun stopPicking() {
+        if (!picking) return
+        picking = false
+        picked.clear()
+        itemAdapter.notifyItemRangeChanged(0, items.size, TICK)
+        showPicked()
+    }
+
+    private fun tick(position: Int) {
+        val id = items.getOrNull(position)?.id ?: return
+        if (!picked.remove(id)) picked += id
+        itemAdapter.notifyItemChanged(position, TICK)
+        showPicked()
+    }
+
+    private fun showPicked() {
+        pickBar.visibility = if (picking) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.pickCount).text = "${picked.size} selected"
+        findViewById<View>(R.id.previewHint).visibility = if (picking) View.INVISIBLE else View.VISIBLE
+    }
+
+    /** Hold OK, or press MENU, while selecting: what to do with the ticked ones. */
+    private fun pickMenu(): Boolean {
+        val n = picked.size
+        // What is ticked but not loaded yet (after "Select all" in a long list) may be either.
+        val known = items.filter { it.id in picked }
+        val unknown = n > known.size
+        val options = ArrayList<Option>()
+        if (unknown || known.any { !it.fav }) options += Option("Add $n to favourites", R.drawable.ic_star) { setFavourites(true) }
+        if (unknown || known.any { it.fav }) options += Option("Remove $n from favourites", R.drawable.ic_close) { setFavourites(false) }
+        options += Option("Select all in this list", R.drawable.ic_tick_on) { pickAll() }
+        if (n > 0) options += Option("Untick all", R.drawable.ic_tick_off) {
+            picked.clear()
+            itemAdapter.notifyItemRangeChanged(0, items.size, TICK)
+            showPicked()
+        }
+        options += Option("Stop selecting", R.drawable.ic_check) { stopPicking() }
+        panel(if (n == 0) "Nothing selected" else "$n selected", options)
+        return true
+    }
+
+    /** Ticks the whole list, including the part of a long one that has not been scrolled to yet. */
+    private fun pickAll() {
+        val load = page
+        lifecycleScope.launch {
+            val ids = if (complete) items.map { it.id } else withContext(Dispatchers.IO) { load(Int.MAX_VALUE, 0).map { it.id } }
+            if (load !== page || !picking) return@launch
+            picked.clear()
+            picked.addAll(ids)
+            itemAdapter.notifyItemRangeChanged(0, items.size, TICK)
+            showPicked()
+        }
+    }
+
+    private fun setFavourites(on: Boolean) {
+        val ids = picked.toList()
+        val db = repo.db
+        val hide = repo.hideLocked
+        val inFavourites = cats.getOrNull(selectedCat)?.type == FAV && search.text.isEmpty()
+        lifecycleScope.launch {
+            val total = withContext(Dispatchers.IO) {
+                db.setFavs(kind, ids, on)
+                db.favCount(kind, hide)
+            }
+            for (item in items) if (item.id in picked) item.fav = on
+            toast(if (on) "${ids.size} added to favourites" else "${ids.size} removed from favourites")
+            cats.firstOrNull()?.let {
+                it.count = total
+                (catGrid.findViewHolderForAdapterPosition(0) as? CatHolder)?.count?.text = total.toString()
+            }
+            stopPicking()
+            if (inFavourites && !on) loadItems()        // they have left this list
         }
     }
 
@@ -507,6 +603,10 @@ class BrowseActivity : ComponentActivity() {
         val inList = itemGrid.hasFocus() || search.hasFocus() || sortButton.hasFocus() || findViewById<View>(R.id.refresh).hasFocus()
         // ...unless this is the "See all" list of a search: then Back goes straight back to the search screen.
         val seeAll = cameWith != null && search.text.toString() == cameWith
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && picking) {
+            if (event.action == KeyEvent.ACTION_UP) stopPicking()
+            return true
+        }
         if (event.keyCode == KeyEvent.KEYCODE_BACK && inList && !seeAll) {
             if (event.action == KeyEvent.ACTION_UP) {
                 if (search.text.isNotEmpty()) search.setText("")
@@ -578,6 +678,7 @@ class BrowseActivity : ComponentActivity() {
         val initials: TextView? = v.findViewById(R.id.initials)
         val archive: View? = v.findViewById(R.id.archive)
         val rating: TextView? = v.findViewById(R.id.rating)
+        val tick: ImageView = v.findViewById(R.id.tick)
     }
 
     private inner class ItemAdapter : RecyclerView.Adapter<ItemHolder>() {
@@ -603,12 +704,26 @@ class BrowseActivity : ComponentActivity() {
             return h
         }
 
+        /** The tick and the star are all that selecting changes, so the logo is left alone. */
+        override fun onBindViewHolder(holder: ItemHolder, position: Int, payloads: MutableList<Any>) {
+            if (payloads.isEmpty()) onBindViewHolder(holder, position) else marks(holder, items[position])
+        }
+
+        private fun marks(holder: ItemHolder, it: Item) {
+            holder.star.visibility = if (it.fav) View.VISIBLE else View.INVISIBLE
+            holder.tick.visibility = if (picking) View.VISIBLE else View.GONE
+            holder.tick.setImageResource(if (it.id in picked) R.drawable.ic_tick_on else R.drawable.ic_tick_off)
+            holder.tick.isSelected = it.id in picked
+            holder.tick.setColorFilter(getColor(if (it.id in picked) R.color.accent else R.color.text_dim))
+            holder.num?.visibility = if (picking) View.INVISIBLE else View.VISIBLE
+        }
+
         override fun onBindViewHolder(holder: ItemHolder, position: Int) {
             if (position >= items.size - PAGE / 4) itemGrid.post { wantMore() }
             val it = items[position]
             holder.name.text = it.name
             holder.num?.text = if (it.num > 0) it.num.toString() else (position + 1).toString()
-            holder.star.visibility = if (it.fav) View.VISIBLE else View.INVISIBLE
+            marks(holder, it)
             holder.archive?.visibility = if (it.archive > 0) View.VISIBLE else View.GONE
             val rating = it.rating.toFloatOrNull()
             holder.rating?.apply {
@@ -657,5 +772,6 @@ class BrowseActivity : ComponentActivity() {
         private const val FIRST_PAGE = 200
         private const val PAGE = 400        // movies and series, as the list is scrolled
         private const val CHUNK = 2000      // channels, in the background
+        private val TICK = Any()            // a rebind that only redraws the tick and the star
     }
 }

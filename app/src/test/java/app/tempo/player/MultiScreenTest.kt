@@ -18,6 +18,7 @@ import androidx.media3.ui.PlayerView
 import androidx.test.core.app.ApplicationProvider
 import app.tempo.player.data.Kind
 import app.tempo.player.data.PlayEntry
+import app.tempo.player.ui.BrowseActivity
 import app.tempo.player.ui.HomeActivity
 import app.tempo.player.ui.LoginActivity
 import app.tempo.player.ui.Multi
@@ -310,6 +311,31 @@ class MultiScreenTest {
     }
 
     // ------------------------------------------------------------------ voice
+    @Test
+    fun search_boxes_are_plain_text_so_the_keyboard_will_take_dictation() {
+        signedIn()
+        fun kind(field: EditText): Int {
+            val info = EditorInfo()
+            field.onCreateInputConnection(info)
+            return info.inputType
+        }
+        fun isPassword(type: Int) = type and android.text.InputType.TYPE_MASK_VARIATION in setOf(
+            android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD, android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+        )
+        val search = Robolectric.buildActivity(SearchActivity::class.java).setup().get()
+        assertFalse(isPassword(kind(search.findViewById(R.id.search))))
+        val browse = Robolectric.buildActivity(BrowseActivity::class.java, Intent(app, BrowseActivity::class.java)).setup().get()
+        assertFalse(isPassword(kind(browse.findViewById(R.id.search))))
+        val multi = Robolectric.buildActivity(MultiActivity::class.java).setup()
+        multi.get().findViewById<ScreenGrid>(R.id.grid).getChildAt(0).performClick()
+        assertFalse(isPassword(kind(ShadowDialog.getLatestDialog().findViewById(R.id.search))))
+        multi.pause().stop().destroy()
+        // The sign-in fields stay as they were: nobody dictates a password.
+        val login = Robolectric.buildActivity(LoginActivity::class.java).setup().get()
+        assertTrue(isPassword(kind(login.findViewById(R.id.pass))))
+    }
+
     @Test
     fun search_takes_what_was_said_where_the_device_can_listen() {
         signedIn()

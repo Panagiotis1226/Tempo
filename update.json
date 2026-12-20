@@ -1,10 +1,11 @@
 {
-  "versionCode": 15,
-  "versionName": "2.0.3",
+  "versionCode": 16,
+  "versionName": "2.1.0",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "c0ad1fe607559db7c27c658c8a929eea47dbd219b6703ca37c09dcd38b21ad6a",
+  "sha256": "099f9f243e19a06269d3b092058107c30cc22ca428a478aaa0eefc15ca20c7ca",
   "notes": [
-    "Users list: each user has an X beside it to remove that user (press RIGHT on the user, then OK)",
-    "Edit a saved user: change the server address, username or password without removing it"
+    "Multi-screen: two, three or four live channels at once, from Home or the player's MENU. Sound follows the highlight; OK makes a screen full size",
+    "Sign-in: the keyboard now shows whether you are typing the server address, username or password",
+    "Search by voice: Speak button on Android TV; on Fire TV hold the microphone button while the keyboard is open"
   ]
 }

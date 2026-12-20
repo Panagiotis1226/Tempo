@@ -1,11 +1,10 @@
 {
-  "versionCode": 16,
-  "versionName": "2.1.0",
+  "versionCode": 17,
+  "versionName": "2.1.1",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "099f9f243e19a06269d3b092058107c30cc22ca428a478aaa0eefc15ca20c7ca",
+  "sha256": "5244f1f507bf7f66cd41730587eb218410cfa970f502524ded92620e3975c8b8",
   "notes": [
-    "Multi-screen: two, three or four live channels at once, from Home or the player's MENU. Sound follows the highlight; OK makes a screen full size",
-    "Sign-in: the keyboard now shows whether you are typing the server address, username or password",
-    "Search by voice: Speak button on Android TV; on Fire TV hold the microphone button while the keyboard is open"
+    "Search boxes now accept the keyboard's voice dictation (on Fire TV: hold the microphone button while the keyboard is open)",
+    "From 2.1.0: Multi-screen, sign-in fields named in the keyboard, Speak button for search on Android TV"
   ]
 }

@@ -12,6 +12,9 @@ not affiliated with any IPTV provider or with any other player app.
 - **Live TV** with a channel list over the video that can switch category without stopping
   what is playing, what is on now and the five programmes after it, number entry, last-channel button and a
   programme guide
+- **Channel preview**: staying on a channel in the Live TV list plays it in a small picture
+  beside the list; OK opens it full screen. Only one stream is ever open, and it can be turned
+  off in Settings
 - **Movies and series** with resume, next-episode autoplay and search
 - **Catch-up** for channels whose provider keeps an archive. A recording that will not open is
   asked for again in the other forms panels serve them

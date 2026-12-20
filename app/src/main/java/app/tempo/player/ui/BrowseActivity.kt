@@ -59,6 +59,8 @@ class BrowseActivity : ComponentActivity() {
     private val catAdapter = CatAdapter()
     private val itemAdapter = ItemAdapter()
 
+    private var preview: Preview? = null         // Live TV only, and only while the setting is on
+
     private var loadJob: Job? = null
     private var debounceJob: Job? = null
     private var epgJob: Job? = null
@@ -117,8 +119,15 @@ class BrowseActivity : ComponentActivity() {
             itemGrid.setOnChildViewHolderSelectedListener(object : OnChildViewHolderSelectedListener() {
                 override fun onChildViewHolderSelected(parent: RecyclerView, child: RecyclerView.ViewHolder?, position: Int, subposition: Int) {
                     showEpgFor(position)
+                    previewHighlighted()
                 }
             })
+            if (repo.livePreview) {
+                findViewById<View>(R.id.previewColumn).visibility = View.VISIBLE
+                preview = Preview(this, findViewById(R.id.preview), findViewById(R.id.previewName), findViewById(R.id.previewStatus))
+                // The preview follows the highlight only while it is in the channel list.
+                window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> previewHighlighted() }
+            }
         }
 
         // Arriving from "See all" on the search screen: the same search, already typed in.
@@ -508,8 +517,26 @@ class BrowseActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /** Tells the preview which channel the highlight is on, or that it is not on a channel. */
+    private fun previewHighlighted() {
+        val p = preview ?: return
+        p.show(if (resumed && itemGrid.hasFocus()) items.getOrNull(itemGrid.selectedPosition) else null)
+    }
+
+    private var resumed = false
+
+    override fun onPause() {
+        super.onPause()
+        // Whatever opens next (the player above all) must find the preview's stream already
+        // closed, so the account never has two streams open for one viewer.
+        resumed = false
+        preview?.close()
+    }
+
     override fun onResume() {
         super.onResume()
+        resumed = true
+        previewHighlighted()
         // Favourites and recently watched may have changed on a details screen or in the player.
         val type = cats.getOrNull(selectedCat)?.type
         if ((type == FAV || type == RECENT) && search.text.isEmpty()) loadItems()

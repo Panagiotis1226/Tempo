@@ -189,6 +189,14 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         // The screen underneath resumes before our onStop, so the position must be stored here
         // for its Resume button to see it.
         saveProgress()
+        // Leaving for good: that screen may open a stream of its own as soon as it is back (the
+        // channel preview does), and Android only stops this one some time later. The stream is
+        // handed back now, so the account never has two open.
+        if (isFinishing) {
+            playerView.player = null
+            player?.release()
+            player = null
+        }
     }
 
     override fun onStop() {

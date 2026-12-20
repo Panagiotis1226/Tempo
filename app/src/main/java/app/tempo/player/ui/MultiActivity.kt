@@ -105,11 +105,23 @@ class MultiActivity : ComponentActivity() {
         noteLimit()
     }
 
+    override fun onPause() {
+        super.onPause()
+        // Leaving for good: the screen underneath may open a stream as soon as it is back, and
+        // Android only stops this one some time later.
+        if (isFinishing) shutDown()
+    }
+
     override fun onStop() {
         super.onStop()
+        shutDown()
+    }
+
+    /** Every stream is handed back as soon as the screen is left. */
+    private fun shutDown() {
         running = false
         handler.removeCallbacksAndMessages(null)
-        for (s in screens) s.close()      // every stream is handed back as soon as the screen is left
+        for (s in screens) s.close()
     }
 
     // ------------------------------------------------------------------ one screen

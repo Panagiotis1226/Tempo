@@ -309,6 +309,11 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         get() = prefs.getBoolean("software_video", false)
         set(value) = prefs.edit().putBoolean("software_video", value).apply()
 
+    /** True to play the highlighted channel in a small picture beside the Live TV list. */
+    var livePreview: Boolean
+        get() = prefs.getBoolean("live_preview", true)
+        set(value) = prefs.edit().putBoolean("live_preview", value).apply()
+
     /** How many screens multi-screen shows: two, three or four. */
     var multiCount: Int
         get() = prefs.getInt("multi_count", 4).coerceIn(2, 4)

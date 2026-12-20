@@ -29,14 +29,30 @@
                 android:drawableStart="@drawable/ic_refresh" android:paddingStart="14dp" android:text="@string/refresh"
                 android:textSize="14sp" />
         </LinearLayout>
-        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="8dp"
-            android:layout_weight="1">
-            <androidx.leanback.widget.VerticalGridView android:id="@+id/items" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:clipToPadding="false"
-                android:paddingTop="6dp" android:paddingBottom="16dp" app:focusOutFront="true" />
-            <TextView android:id="@+id/empty" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:gravity="center"
-                android:lineSpacingExtra="3dp" android:maxWidth="420dp" android:textColor="@color/text_dim"
-                android:textSize="15sp" />
-        </FrameLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="8dp"
+            android:layout_weight="1" android:orientation="horizontal">
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1">
+                <androidx.leanback.widget.VerticalGridView android:id="@+id/items" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:clipToPadding="false"
+                    android:paddingTop="6dp" android:paddingBottom="16dp" app:focusOutFront="true" />
+                <TextView android:id="@+id/empty" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:gravity="center"
+                    android:lineSpacingExtra="3dp" android:maxWidth="420dp" android:textColor="@color/text_dim"
+                    android:textSize="15sp" />
+            </FrameLayout>
+            <LinearLayout android:id="@+id/previewColumn" android:layout_width="280dp" android:layout_height="match_parent" android:layout_marginStart="16dp"
+                android:orientation="vertical" android:paddingTop="6dp" android:visibility="gone">
+                <FrameLayout android:layout_width="match_parent" android:layout_height="158dp" android:background="@android:color/black">
+                    <androidx.media3.ui.PlayerView android:id="@+id/preview" android:layout_width="match_parent" android:layout_height="match_parent" android:focusable="false"
+                        android:descendantFocusability="blocksDescendants" app:resize_mode="fit" app:show_buffering="when_playing" app:surface_type="surface_view" app:use_controller="false" />
+                    <TextView android:id="@+id/previewStatus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:gravity="center"
+                        android:paddingStart="16dp" android:paddingEnd="16dp" android:textColor="@color/text_faint" android:textSize="13sp" />
+                    <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/frame_screen" />
+                </FrameLayout>
+                <TextView android:id="@+id/previewName" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium" android:singleLine="true" android:textColor="@color/text" android:textSize="16sp" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="OK  Watch full screen"
+                    android:letterSpacing="0.04" android:textColor="@color/text_faint" android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
         <LinearLayout android:id="@+id/info" android:layout_width="match_parent" android:layout_height="48dp"
             android:layout_marginBottom="14dp" android:background="@drawable/bg_info" android:gravity="center_vertical"
             android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp" android:visibility="gone">

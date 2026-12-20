@@ -203,6 +203,9 @@ class SettingsActivity : ComponentActivity() {
         out += Row("Live stream format", if (repo.liveFormat == "m3u8") "HLS" else "MPEG-TS", "The format tried first. MPEG-TS changes channel fastest and suits most providers. If a channel will not start in one format the player tries the other by itself, so this only needs changing when most channels are slow to start.") {
             repo.liveFormat = if (repo.liveFormat == "m3u8") "ts" else "m3u8"; build()
         }
+        out += Row("Channel preview", onOff(repo.livePreview), "When on, staying on a channel in the Live TV list for a second plays it in a small picture beside the list, with sound. OK then opens it full screen. The preview is a stream like any other: it is closed before another is opened, so only one is ever open. Turn it off if your provider objects to channels being opened and closed often, or if the list scrolls less smoothly with it on.") {
+            repo.livePreview = !repo.livePreview; build()
+        }
         out += Row("Buffer", Choices.buffer(repo.buffer), "How much video is collected before it is shown. Small changes channel fastest. Large waits a few seconds longer and copes better with a connection that stutters. Normal suits most connections.") {
             val now = repo.buffer
             fun pick(value: Int, label: String) = Option(label, checked = value == now) { repo.buffer = value; build() }

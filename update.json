@@ -1,11 +1,11 @@
 {
-  "versionCode": 18,
-  "versionName": "2.2.0",
+  "versionCode": 19,
+  "versionName": "2.3.0",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "9fc4d4e242a156b429db6166489eb1b30280627f05ca00782856825963f8e581",
+  "sha256": "e0bbc094dfd130bc08f22900b66f243ffa7eacb4682feee6ea2e7337da81d9b6",
   "notes": [
-    "Live TV: stay on a channel for a second and it starts playing in a small picture beside the list; OK opens it full screen",
-    "The preview uses one stream at a time and can be switched off in Settings (Channel preview)",
-    "Leaving the player or Multi-screen now frees its stream at once"
+    "Select several: hold OK on a channel or title, choose Select several, tick as many as you like, then hold OK again to add them to favourites or remove them together",
+    "Settings are now in sections (Library, Playback, Guide, Connection, Parental control, Storage, Account, App) instead of one long list",
+    "From 2.2.0: live channel preview beside the Live TV list"
   ]
 }

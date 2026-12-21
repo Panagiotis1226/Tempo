@@ -1,11 +1,11 @@
 {
-  "versionCode": 19,
-  "versionName": "2.3.0",
+  "versionCode": 20,
+  "versionName": "2.4.0",
   "url": "releases/TempoPlayer.apk",
-  "sha256": "e0bbc094dfd130bc08f22900b66f243ffa7eacb4682feee6ea2e7337da81d9b6",
+  "sha256": "4386ac15a0f549048527e8b76f829afcea1062fd2130996f6f2ef9c0206d91d3",
   "notes": [
-    "Select several: hold OK on a channel or title, choose Select several, tick as many as you like, then hold OK again to add them to favourites or remove them together",
-    "Settings are now in sections (Library, Playback, Guide, Connection, Parental control, Storage, Account, App) instead of one long list",
-    "From 2.2.0: live channel preview beside the Live TV list"
+    "New, as a beta and off unless you turn it on: Picture enhancement, for streams smaller than full HD such as 720p channels. Settings, Picture and sound, Picture enhancement (beta), or MENU while watching",
+    "Sharpen makes edges crisper. Upscale and sharpen also enlarges the picture with a finer filter first. It cannot add detail or frames, and it steps itself down if your device starts dropping pictures",
+    "Settings: decoder, picture size and languages are now under Picture and sound"
   ]
 }

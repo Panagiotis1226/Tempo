@@ -314,6 +314,11 @@ class Repo(private val context: Context, val http: OkHttpClient, private val fix
         get() = prefs.getBoolean("live_preview", true)
         set(value) = prefs.edit().putBoolean("live_preview", value).apply()
 
+    /** Picture enhancement in the full-screen player, a beta: see Enhance. Off unless chosen. */
+    var enhance: Int
+        get() = prefs.getInt("enhance", 0).coerceIn(0, 2)
+        set(value) = prefs.edit().putInt("enhance", value.coerceIn(0, 2)).apply()
+
     /** How many screens multi-screen shows: two, three or four. */
     var multiCount: Int
         get() = prefs.getInt("multi_count", 4).coerceIn(2, 4)

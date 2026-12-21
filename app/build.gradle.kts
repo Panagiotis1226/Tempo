@@ -13,8 +13,8 @@ android {
         applicationId = "app.tempo.player"
         minSdk = 23            // Fire OS 6+ / Android 6+. Media3 does not support older.
         targetSdk = 34
-        versionCode = (project.findProperty("versionCodeOverride") as String?)?.toInt() ?: 19
-        versionName = (project.findProperty("versionNameOverride") as String?) ?: "2.3.0"
+        versionCode = (project.findProperty("versionCodeOverride") as String?)?.toInt() ?: 20
+        versionName = (project.findProperty("versionNameOverride") as String?) ?: "2.4.0"
         // Where the app looks for a newer version. Empty turns the updater off.
         buildConfigField("String", "UPDATE_URL", "\"\"")
     }
@@ -75,6 +75,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.media3:media3-effect:$media3")
     // Software audio decoders (AC3, E-AC3, DTS, MP2...) for boxes whose firmware lacks them.
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")

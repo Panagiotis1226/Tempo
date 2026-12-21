@@ -225,7 +225,7 @@ class SelectSeveralTest {
             return (0 until grid.adapter!!.itemCount).map { grid.findViewHolderForAdapterPosition(it)!!.itemView.findViewById<TextView>(R.id.name).text.toString() }
         }
         val all = names(sections)
-        assertEquals(listOf("Library", "Playback", "Guide", "Connection", "Parental control", "Storage", "Account"), all.take(7))
+        assertEquals(listOf("Library", "Playback", "Picture and sound", "Guide", "Connection", "Parental control", "Storage", "Account"), all.take(8))
 
         // It opens on the first section, with only that section's settings listed.
         assertEquals("Library", a.findViewById<TextView>(R.id.sectionTitle).text.toString())
@@ -244,7 +244,7 @@ class SelectSeveralTest {
             seen += rows
         }
         assertEquals("no setting is listed twice", seen.size, seen.toSet().size)
-        for (wanted in listOf("Refresh everything", "Hidden categories", "Channel preview", "Buffer", "Subtitles", "Clock", "User-Agent", "Set a PIN", "Clear cache", "Subscription", "Remove this user")) {
+        for (wanted in listOf("Refresh everything", "Hidden categories", "Channel preview", "Buffer", "Video decoder", "Picture enhancement (beta)", "Subtitles", "Clock", "User-Agent", "Set a PIN", "Clear cache", "Subscription", "Remove this user")) {
             assertTrue("$wanted is missing", wanted in seen)
         }
 

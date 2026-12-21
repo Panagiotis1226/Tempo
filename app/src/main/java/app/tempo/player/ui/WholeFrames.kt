@@ -23,6 +23,7 @@ import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.extractor.ts.TsPayloadReader
 import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /*
@@ -48,6 +49,8 @@ class FrameStats {
     val fieldPairs = AtomicInteger()
     val headersJoined = AtomicInteger()
     val lostFields = AtomicInteger()
+    /** The stream says its pictures may be interlaced, whether sent as fields or as frames. */
+    val interlaced = AtomicBoolean()
 }
 
 /** The usual extractors, with the MPEG-TS one reading H.264 through [WholeFrameReaders]. */
@@ -242,6 +245,7 @@ class WholeFrames(
         keeping = NOTHING
         if (what == KEEP_SPS) {
             sps = runCatching { NalUnitUtil.parseSpsNalUnit(kept, 0, keptLength) }.getOrNull() ?: sps
+            if (sps?.frameMbsOnlyFlag == false) stats?.interlaced?.set(true)
             return
         }
         val s = sps

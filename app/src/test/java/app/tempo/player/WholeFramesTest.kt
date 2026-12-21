@@ -15,6 +15,7 @@ import app.tempo.player.ui.TempoExtractors
 import app.tempo.player.ui.WholeFrameReaders
 import app.tempo.player.ui.WholeFrames
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -217,6 +218,26 @@ class WholeFramesTest {
         assertTrue(now.drop(1).all { it.units == listOf(9, 1, 9, 1) })
         assertEquals((0 until 5).map { ms(it) }, now.map { it.timeUs })
         assertEquals(5, stats.lostFields.get())
+    }
+
+    @Test
+    fun a_stream_is_known_to_be_interlaced_however_its_pictures_are_sent() {
+        // Interlaced pictures sent as whole frames: nothing to join, but picture enhancement
+        // has to know, because the device only deinterlaces on its own route to the screen.
+        val frames = (0 until 4).map { i ->
+            ms(i) to (if (i == 0) aud + sps(true) + pps + picture(true, 0, idr = true) else aud + picture(true, i))
+        }
+        var stats = FrameStats()
+        read(frames, whole = true, stats = stats)
+        assertTrue(stats.interlaced.get())
+        assertEquals(0, stats.fieldPairs.get())
+
+        val progressive = (0 until 4).map { i ->
+            ms(i) to (if (i == 0) aud + sps(false) + pps + picture(false, 0, idr = true) else aud + picture(false, i))
+        }
+        stats = FrameStats()
+        read(progressive, whole = true, stats = stats)
+        assertFalse(stats.interlaced.get())
     }
 
     @Test

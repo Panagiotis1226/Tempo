@@ -43,11 +43,16 @@ not affiliated with any IPTV provider or with any other player app.
   preferred audio and subtitle languages
 - Stream details while watching (codec, picture size, decoder in use, dropped pictures), for
   reporting a channel that does not play well
+- **Picture enhancement (beta, off unless turned on)**: streams smaller than full HD, such as
+  720p channels, can be sharpened, or enlarged with a finer filter and then sharpened, by the
+  graphics chip. It makes what the provider sends look crisper; it cannot add detail or frames.
+  It is left out for HDR and for interlaced channels, and on a device that starts dropping
+  pictures it steps itself down, then off
 - Changeable User-Agent for providers that expect a particular player name
 - Can hand playback to another player such as VLC
 - Checks for new versions and updates itself, after asking
-- Settings in short sections (Library, Playback, Guide, Connection, Parental control, Storage,
-  Account, App), each explained as you move through it
+- Settings in short sections (Library, Playback, Picture and sound, Guide, Connection, Parental
+  control, Storage, Account, App), each explained as you move through it
 - Clear cache in Settings, for stored logos, posters and update files
 - Items can be removed from Continue watching: hold OK on one
 - A series under Continue watching goes straight back to the episode it was left on, or the next one if that was finished

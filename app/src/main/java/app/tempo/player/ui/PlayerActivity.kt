@@ -1,5 +1,6 @@
 package app.tempo.player.ui
 
+import android.util.Log
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -24,6 +25,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.common.ColorInfo
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -66,6 +69,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Date
+
+private const val TAG = "Tempo"
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity(), Player.Listener {
@@ -117,6 +122,13 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     private val freeze = FreezeWatch()
     private val watchPicture = Runnable { checkPicture() }
     private var software = false       // video is decoded in software for as long as this screen is open
+    // Picture enhancement (see Enhance). The player has to be built for it, so changing any of
+    // these means a new player.
+    private var enhancing = false              // this player draws its pictures through the graphics chip
+    private var enhancePlan: Enhance.Plan? = null
+    private var enhanceShown = 0
+    private var enhanceDropped = 0
+    private var enhanceSlow = false            // the last stretch looked at was too slow
     private var freezes = 0            // times the picture has stopped on what is playing now
     private var looks = 0
     private var frameStats = FrameStats()
@@ -213,7 +225,97 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
 
     private fun buildPlayer(): ExoPlayer {
         frameStats = FrameStats()
-        return Players.build(this, software, frameStats) { playedOk }
+        val p = Players.build(this, software, frameStats) { playedOk }
+        enhancing = wantsEnhancing(entry)
+        enhancePlan = null
+        enhanceShown = 0
+        enhanceDropped = 0
+        enhanceSlow = false
+        // This has to be said before a stream is opened for the pictures to take that route at
+        // all. What is done to them is decided when their size is known.
+        if (enhancing) p.setVideoEffects(emptyList())
+        return p
+    }
+
+    /** The setting, less whatever this device has shown to be too much for it. */
+    private val enhanceMode get() = Enhance.mode(repo.enhance)
+
+    private fun wantsEnhancing(e: PlayEntry?) = enhanceMode != Enhance.OFF && (e == null || !Enhance.isLeftAlone(e.key))
+
+    /** Decides what is done to pictures of the size the stream turned out to send. */
+    private fun planEnhancement(format: Format) {
+        if (!enhancing || format.width <= 0 || format.height <= 0) return
+        val plan = Enhance.plan(
+            enhanceMode, format.width, format.height, playerView.width, playerView.height,
+            stretch = repo.picture == Repo.PICTURE_STRETCH,
+        )
+        // HDR and interlaced pictures rely on the route straight to the screen, one for its
+        // colours and the other for the device's own deinterlacing; and a picture that needs
+        // nothing done is better off there too.
+        val why = when {
+            ColorInfo.isTransferHdr(format.colorInfo) -> "HDR"
+            frameStats.interlaced.get() -> "interlaced"
+            plan == null -> "full HD already"
+            else -> null
+        }
+        if (why != null) {
+            Log.i(TAG, "enhancement: not for this picture (${format.width}x${format.height}, $why)")
+            playPlain()
+            return
+        }
+        if (plan == enhancePlan) return
+        enhancePlan = plan
+        Log.i(TAG, "enhancement: ${format.width}x${format.height} shown in ${playerView.width}x${playerView.height}, ${Enhance.describe(enhanceMode, plan)}")
+        player?.setVideoEffects(Enhance.effects(plan))
+    }
+
+    /** Plays what is on now without enhancement, leaving it on for whatever is watched next. */
+    private fun playPlain() {
+        entry?.let { Enhance.leaveAlone(it.key) }
+        handler.post { if (enhancing) rebuildPlayer() }
+    }
+
+    /** The device is dropping pictures: one step less, which from sharpening alone is none. */
+    private fun enhancementIsTooMuch() {
+        if (enhanceMode == Enhance.UPSCALE) {
+            Enhance.ceiling = Enhance.SHARPEN
+            enhanceSlow = false
+            // What is done to the pictures can change as they play; only the route cannot.
+            player?.videoFormat?.let { planEnhancement(it) }
+            flash("Enlarging the picture is too much for this device. It is only sharpened for now.")
+        } else {
+            enhancementStops("Picture enhancement was switched off: this device cannot keep up with it.")
+        }
+    }
+
+    private fun enhancementStops(why: String) {
+        Enhance.ceiling = Enhance.OFF
+        rebuildPlayer()
+        flash(why)
+    }
+
+    /** Called every couple of seconds while playing: has enhancement made the device fall behind? */
+    private fun checkEnhancement(shown: Int, dropped: Int) {
+        if (repo.enhance == Enhance.OFF) return
+        if (enhancing && frameStats.interlaced.get()) {
+            Log.i(TAG, "enhancement: not for this picture (interlaced)")
+            playPlain()
+            return
+        }
+        if (looks % 5 != 0) return
+        val s = shown - enhanceShown
+        val d = dropped - enhanceDropped
+        enhanceShown = shown
+        enhanceDropped = dropped
+        if (!enhancing) {
+            // Something to compare with when working out why it was given up.
+            Log.i(TAG, "without enhancement: $s pictures shown, $d dropped")
+            return
+        }
+        val over = Enhance.givesUp(s, d, enhanceSlow)
+        Log.i(TAG, "enhancement: $s pictures shown, $d dropped" + if (over) ", too much" else "")
+        enhanceSlow = Enhance.tooSlow(s, d)
+        if (over) enhancementIsTooMuch()
     }
 
     // ------------------------------------------------------------------ playback
@@ -228,6 +330,8 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             finish(); return
         }
         entry = e
+        // The player is built with or without picture enhancement; another channel may need the other.
+        if (player != null && enhancing != wantsEnhancing(e)) replacePlayer()
         retries = 0
         freezes = 0
         freeze.reset()
@@ -329,6 +433,12 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
 
     override fun onPlayerError(error: PlaybackException) {
         val e = entry ?: return
+        if (enhancing && (error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED)) {
+            Log.w(TAG, "enhancement: failed (${error.errorCode})", error)
+            enhancementStops("Picture enhancement does not work on this device and was switched off.")
+            return
+        }
         if (e.live) {
             retryLive()
             return
@@ -403,6 +513,7 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             return
         }
         counters.ensureUpdated()
+        checkEnhancement(counters.renderedOutputBufferCount, counters.droppedBufferCount)
         if (!freeze.check(p.currentPosition, counters.renderedOutputBufferCount)) return
         val e = entry ?: return
         freezes++
@@ -423,6 +534,11 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
     private fun rebuildPlayer() {
         val e = entry ?: return
         val at = if (e.live) 0 else player?.currentPosition ?: 0
+        replacePlayer()
+        load(e, at)
+    }
+
+    private fun replacePlayer() {
         playerView.player = null
         player?.release()
         freeze.reset()
@@ -431,7 +547,6 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             it.addAnalyticsListener(decoderNames)
             playerView.player = EpisodeControls(it)
         }
-        load(e, at)
     }
 
     /**
@@ -557,6 +672,8 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             Repo.PICTURE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
+        // An enhanced picture is given its shape by the graphics chip, not by the screen.
+        player?.videoFormat?.let { planEnhancement(it) }
     }
 
     private fun showTrackMenu() {
@@ -584,6 +701,11 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             rebuildPlayer()
             flash(if (software) "Software video decoder, until you leave this screen" else "Hardware video decoder")
         }
+        options += Option("Enhancement (beta)  ·  " + when {
+            enhanceMode == repo.enhance -> Enhance.short(enhanceMode)
+            enhanceMode == Enhance.OFF -> "Stopped"
+            else -> "Sharpen only"
+        }) { chooseEnhancement() }
         options += Option("Stream details") { showStreamDetails() }
         panel("Playback options", options)
     }
@@ -599,7 +721,33 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
         startActivity(Intent(this, MultiActivity::class.java).putExtra(MultiActivity.FIRST, e.streamId))
     }
 
+    private fun chooseEnhancement() {
+        val now = if (enhanceMode == repo.enhance) enhanceMode else -1      // stepped down: none of them is what is on
+        panel(
+            "Picture enhancement (beta)",
+            listOf(Enhance.OFF, Enhance.SHARPEN, Enhance.UPSCALE).map { mode ->
+                Option(Enhance.name(mode), checked = mode == now) {
+                    repo.enhance = mode
+                    // Chosen by hand: it gets another chance.
+                    Enhance.ceiling = Enhance.UPSCALE
+                    if (enhancing != wantsEnhancing(entry)) rebuildPlayer() else player?.videoFormat?.let { planEnhancement(it) }
+                    flash(when {
+                        mode == Enhance.OFF -> "Picture enhancement off"
+                        entry?.let { Enhance.isLeftAlone(it.key) } == true -> "Picture enhancement: ${Enhance.name(mode)}. Not used for this picture."
+                        else -> "Picture enhancement: ${Enhance.name(mode)}"
+                    })
+                }
+            },
+            "For pictures smaller than full HD. Sharpen makes edges crisper. Upscale and sharpen also enlarges the picture with a finer filter first; " +
+                "it looks best and asks most of the device. It steps itself down if pictures start being dropped.",
+        )
+    }
+
     private val decoderNames = object : AnalyticsListener {
+        override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
+            planEnhancement(format)
+        }
+
         override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
             videoDecoder = decoderName
         }
@@ -634,6 +782,12 @@ class PlayerActivity : ComponentActivity(), Player.Listener {
             p.videoDecoderCounters?.let {
                 it.ensureUpdated()
                 lines += "Pictures shown: %,d, dropped: %,d".format(it.renderedOutputBufferCount, it.droppedBufferCount)
+            }
+            if (repo.enhance != Enhance.OFF) lines += "Picture enhancement: " + when {
+                enhanceMode == Enhance.OFF -> "Switched off, the device could not keep up"
+                !enhancing -> "Not used for this picture"
+                enhanceMode != repo.enhance -> Enhance.describe(enhanceMode, enhancePlan) + " only, enlarging was too much for the device"
+                else -> Enhance.describe(enhanceMode, enhancePlan)
             }
         } else lines += "Video: none"
         val a = p.audioFormat

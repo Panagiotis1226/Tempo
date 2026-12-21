@@ -275,6 +275,13 @@ class SettingsActivity : ComponentActivity() {
                 pick(Repo.BUFFER_LARGE, "Large  ·  steadier on a weak connection"),
             ))
         }
+        out += Row("Video player", if (repo.externalPlayer) "Another app" else "Built-in", "Choose Another app to send every channel and title to a player you have installed, such as VLC or MX Player.") {
+            repo.externalPlayer = !repo.externalPlayer; build()
+        }
+        out += Row("Play the next episode", onOff(repo.autoNext), "When an episode ends, the next one in the season starts on its own.") {
+            repo.autoNext = !repo.autoNext; build()
+        }
+        section("Picture and sound", R.drawable.ic_tune, "Decoder, picture size, enhancement and languages")
         out += Row("Video decoder", if (repo.softwareVideo) "Software" else "Hardware", "Hardware uses the device's video chip and is right for almost every device. Choose Software only if the picture is black, green or broken up while the sound is fine: it is slower and may not keep up with HD or 4K. The app switches by itself, for the channel being watched, when the picture freezes twice with the sound still going. It can also be changed while watching: press MENU, then Video decoder.") {
             repo.softwareVideo = !repo.softwareVideo; build()
         }
@@ -287,11 +294,11 @@ class SettingsActivity : ComponentActivity() {
         out += Row("Subtitles", Choices.language(repo.subtitleLanguage, "Off"), "Subtitles in this language are shown whenever a channel or title has them. They can still be switched while watching: press MENU, then Subtitles.") {
             chooseLanguage("Subtitles", "Off", repo.subtitleLanguage) { repo.subtitleLanguage = it }
         }
-        out += Row("Video player", if (repo.externalPlayer) "Another app" else "Built-in", "Choose Another app to send every channel and title to a player you have installed, such as VLC or MX Player.") {
-            repo.externalPlayer = !repo.externalPlayer; build()
-        }
-        out += Row("Play the next episode", onOff(repo.autoNext), "When an episode ends, the next one in the season starts on its own.") {
-            repo.autoNext = !repo.autoNext; build()
+        out += Row("Picture enhancement (beta)", Enhance.name(repo.enhance), "A beta, off unless you turn it on. For streams smaller than full HD, such as 720p channels: the picture is drawn by the graphics chip so that it can be made crisper.\n\nSharpen makes edges crisper. Upscale and sharpen also enlarges the picture to the screen with a finer filter first; it looks best and asks most of the device.\n\nIt cannot add detail the provider did not send. It is used in the full-screen player only, never above full HD, and if the device starts dropping pictures it steps itself down, then off, until the app is restarted or you choose again. It can also be changed while watching: press MENU.") {
+            val now = repo.enhance
+            panel("Picture enhancement (beta)", listOf(Enhance.OFF, Enhance.SHARPEN, Enhance.UPSCALE).map { mode ->
+                Option(Enhance.name(mode), checked = mode == now) { repo.enhance = mode; Enhance.ceiling = Enhance.UPSCALE; build() }
+            })
         }
         section("Guide", R.drawable.ic_clock, "How programme times are shown")
         out += Row("Clock", if (repo.time24) "24-hour" else "12-hour", "How times are shown in the guide and on the channel banner.") {
